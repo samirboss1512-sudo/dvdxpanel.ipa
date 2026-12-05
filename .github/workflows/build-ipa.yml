@@ -1,0 +1,45 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install iOS dependencies
+        run: |
+          ruby -e "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/master/install)"
+          brew install cocoapods
+          pod install --project-directory=DVDPanelDemo || true
+
+      - name: Build application
+        run: |
+          xcodebuild \
+            -project DVDPanelDemo.xcodeproj \
+            -scheme DVDPanelDemo \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH=$(find "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos" -name "*.app" | head -n 1)
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qr "$RUNNER_TEMP/unsigned.ipa" Payload
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          cp "$RUNNER_TEMP/unsigned.ipa" "$GITHUB_WORKSPACE/artifacts/DVDPanelDemo-unsigned.ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ios-ipa
+          path: artifacts/DVDPanelDemo-unsigned.ipa
