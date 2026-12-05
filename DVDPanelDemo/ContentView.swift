@@ -1,44 +1,23 @@
 import SwiftUI
 
-private struct FallingStar: Identifiable {
-    let id: Int
-    let xFraction: Double
-    let speed: Double
-    let size: Double
-    let phase: Double
-}
-
 struct ContentView: View {
-    // 100 de chei care încep cu "dvd" (dvd001 .. dvd100) + dvdsefu
     private let validKeys: Set<String> = {
-        var keys = Set<String>(["dvdsefu"])
+        var set = Set<String>(["dvdsefu"])
         for i in 1...100 {
-            keys.insert(String(format: "dvd%03d", i))
+            set.insert(String(format: "dvd%03d", i))
         }
-        return keys
+        return set
     }()
 
-    private let sampleKeysList: [String] = {
+    private let keyList: [String] = {
         (1...100).map { String(format: "dvd%03d", i) }
     }()
 
-    private let stars: [FallingStar] = (0..<42).map { idx in
-        let seed1 = Double((idx * 73 + 19) % 100) / 100.0
-        let seed2 = Double((idx * 41 + 7) % 100) / 100.0
-        let seed3 = Double((idx * 29 + 13) % 100) / 100.0
-        return FallingStar(
-            id: idx,
-            xFraction: seed1,
-            speed: 0.08 + seed2 * 0.16,
-            size: 1.5 + seed3 * 2.5,
-            phase: seed1
-        )
-    }
-
     @State private var keyInput: String = ""
+    @State private var selectedKey: String = "dvd001"
     @State private var isUnlocked: Bool = false
     @State private var statusText: String = "BLOCAT • INTRODU O CHEIE DVD"
-    @State private var selectedTab: Int = 0 // 0: Headtrick, 1: Bypass, 2: Fps, 3: Settings
+    @State private var selectedTab: Int = 0
     @State private var codigosEnabled: Bool = true
     @State private var headtrickEnabled: Bool = true
     @State private var bypassEnabled: Bool = false
@@ -46,86 +25,76 @@ struct ContentView: View {
     @State private var regularAux: Double = 78
     @State private var sensiMode: String = "Sensi Alta"
     @State private var aimType: String = "Precisa"
-    @State private var copiedKey: String = "dvd001"
+    @State private var starOffset: CGFloat = 0
     @State private var logs: [String] = [
-        "[INIT] @dvdbous panel loaded (100 dvd keys ready)",
-        "[LOCK] Enter a key starting with 'dvd' (e.g. dvd001 or dvdsefu)"
+        "[INIT] @dvdbous panel ready (100 dvd keys)",
+        "[LOCK] Use dvd001..dvd100 or dvdsefu"
     ]
 
     private let tabs = ["Headtrick", "Bypass", "Fps", "Settings"]
     private let sensiOptions = ["Sensi Alta", "Sensi Baixa", "Sensi Media"]
+    private let tickTimer = Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ZStack {
             Color(red: 0.04, green: 0.04, blue: 0.05)
                 .ignoresSafeArea()
 
-            fallingStarsBackground
+            starsLayer
                 .ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
-                    topProfileBanner
-                    keyCard
-                    mainPanelCard
-                    keysPreviewCard
-                    consoleCard
+                    profileHeader
+                    keyBox
+                    panelBox
+                    keyPickerBox
+                    logBox
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(14)
             }
         }
         .preferredColorScheme(.dark)
+        .onReceive(tickTimer) { _ in
+            starOffset += 3
+            if starOffset > 240 {
+                starOffset = 0
+            }
+        }
     }
 
-    // Fundal animat cu stele care pică
-    private var fallingStarsBackground: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            Canvas { context, size in
-                for star in stars {
-                    let progress = (t * star.speed + star.phase).truncatingRemainder(dividingBy: 1.0)
-                    let y = progress * size.height
-                    let x = (star.xFraction + sin(t * 0.8 + star.phase * 10) * 0.025) * size.width
-                    let rect = CGRect(x: x, y: y, width: star.size, height: star.size)
-                    context.opacity = 0.35 + 0.65 * sin(progress * .pi)
-                    context.fill(Path(ellipseIn: rect), with: .color(.white))
-                }
+    private var starsLayer: some View {
+        GeometryReader { geo in
+            ForEach(0..<24, id: \.self) { i in
+                let xPos = CGFloat((i * 47) % max(Int(geo.size.width), 100))
+                let baseY = CGFloat((i * 37) % 240)
+                let yPos = (baseY + starOffset).truncatingRemainder(dividingBy: max(geo.size.height, 200))
+                Circle()
+                    .fill(Color.white.opacity(i % 2 == 0 ? 0.65 : 0.35))
+                    .frame(width: i % 3 == 0 ? 3.5 : 2, height: i % 3 == 0 ? 3.5 : 2)
+                    .position(x: xPos, y: yPos)
             }
         }
         .allowsHitTesting(false)
     }
 
-    // Profil deasupra panoului
-    private var topProfileBanner: some View {
+    private var profileHeader: some View {
         HStack(spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.red, Color(red: 0.35, green: 0.0, blue: 0.05)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 56, height: 56)
-
-                // Înlocuiește cu Image("dvdAvatar") după ce adaugi poza în Assets.xcassets
+                    .fill(Color.red.opacity(0.25))
+                    .frame(width: 54, height: 54)
                 Text("DVD")
-                    .font(.system(size: 16, weight: .black, design: .monospaced))
+                    .font(.system(size: 15, weight: .black, design: .monospaced))
                     .foregroundColor(.white)
             }
-            .overlay(
-                Circle()
-                    .stroke(Color.red.opacity(0.9), lineWidth: 2)
-            )
+            .overlay(Circle().stroke(Color.red, lineWidth: 2))
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text("@dvdbous")
                         .font(.system(size: 18, weight: .heavy))
                         .foregroundColor(.white)
-
                     Text("VIP")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 6)
@@ -134,99 +103,71 @@ struct ContentView: View {
                         .foregroundColor(.white)
                         .cornerRadius(4)
                 }
-
                 Text(statusText)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundColor(isUnlocked ? .green : Color.red.opacity(0.9))
+                    .foregroundColor(isUnlocked ? .green : .red)
             }
-
             Spacer()
         }
         .padding(12)
-        .background(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.92))
+        .background(Color(red: 0.09, green: 0.09, blue: 0.11))
         .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.red.opacity(0.75), lineWidth: 1.5)
-                .shadow(color: Color.red.opacity(0.45), radius: 8)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.8), lineWidth: 1.5))
     }
 
-    // Verificare cheie DVD
-    private var keyCard: some View {
+    private var keyBox: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("CHEIE ACCES (100 CHEI DVD)")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.85))
-                Spacer()
-                Text(isUnlocked ? "DEBLOCAT" : "BLOCAT")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(isUnlocked ? .green : .red)
-            }
+            Text("CHEIE ACCES (100 CHEI DVD)")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(.gray)
 
             HStack(spacing: 8) {
-                TextField("ex: dvd001 ... dvd100", text: $keyInput)
+                TextField("ex: dvd001", text: $keyInput)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(size: 13, design: .monospaced))
                     .padding(10)
-                    .background(Color.black.opacity(0.65))
+                    .background(Color.black.opacity(0.6))
                     .cornerRadius(8)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.red.opacity(0.5), lineWidth: 1)
-                    )
 
-                Button(action: unlockWithKey) {
+                Button(action: checkKey) {
                     Text(isUnlocked ? "Blochează" : "Activează")
                         .font(.system(size: 12, weight: .bold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(isUnlocked ? Color.gray.opacity(0.35) : Color.red)
+                        .background(isUnlocked ? Color.gray.opacity(0.4) : Color.red)
                         .foregroundColor(.white)
                         .cornerRadius(8)
                 }
             }
         }
         .padding(12)
-        .background(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.92))
+        .background(Color(red: 0.09, green: 0.09, blue: 0.11))
         .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.red.opacity(0.55), lineWidth: 1)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.5), lineWidth: 1))
     }
 
-    // Panoul principal stil roșu-negru
-    private var mainPanelCard: some View {
+    private var panelBox: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("PAINEL HEATRICK VIP @dvdbous")
-                .font(.system(size: 15, weight: .black))
+                .font(.system(size: 14, weight: .black))
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
-                .background(
-                    LinearGradient(
-                        colors: [Color(red: 0.85, green: 0.05, blue: 0.12), Color(red: 0.55, green: 0.0, blue: 0.06)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+                .background(Color.red.opacity(0.85))
                 .cornerRadius(8)
 
-            // Tab-uri superioare
             HStack(spacing: 6) {
-                ForEach(Array(tabs.enumerated()), id: \.offset) { idx, title in
+                ForEach(0..<tabs.count, id: \.self) { idx in
                     Button(action: {
                         selectedTab = idx
-                        addLog("tab.open('\(title)') => OK")
+                        pushLog("tab -> \(tabs[idx])")
                     }) {
-                        Text(title)
+                        Text(tabs[idx])
                             .font(.system(size: 11, weight: .bold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
-                            .background(selectedTab == idx ? Color.red : Color(red: 0.45, green: 0.02, blue: 0.05))
+                            .background(selectedTab == idx ? Color.red : Color.red.opacity(0.25))
                             .foregroundColor(.white)
                             .cornerRadius(6)
                     }
@@ -234,113 +175,63 @@ struct ContentView: View {
             }
 
             if selectedTab == 0 {
-                headtrickControls
+                VStack(alignment: .leading, spacing: 10) {
+                    toggleItem("Codigos", isOn: $codigosEnabled)
+                    toggleItem("Headtrick", isOn: $headtrickEnabled)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Regular % Auxiliar: \(Int(regularAux))%")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.white)
+                        Slider(value: $regularAux, in: 0...100, step: 1)
+                            .tint(.red)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Modo Sensi:")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                        Picker("Modo Sensi", selection: $sensiMode) {
+                            ForEach(sensiOptions, id: \.self) { opt in
+                                Text(opt).tag(opt)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(.white)
+                        .padding(8)
+                        .background(Color.black.opacity(0.6))
+                        .cornerRadius(6)
+                    }
+
+                    HStack(spacing: 16) {
+                        aimOption("Precisa")
+                        aimOption("Rapida")
+                    }
+                }
             } else if selectedTab == 1 {
-                bypassControls
+                toggleItem("Session Guard (Local)", isOn: $bypassEnabled)
             } else if selectedTab == 2 {
-                fpsControls
+                toggleItem("UI Smooth Frame Preset", isOn: $fpsBoostEnabled)
             } else {
-                settingsControls
+                Text("Profil: @dvdbous • 100 chei (dvd001 - dvd100)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(.gray)
             }
         }
         .padding(12)
-        .background(Color(red: 0.07, green: 0.07, blue: 0.09).opacity(0.94))
+        .background(Color(red: 0.08, green: 0.08, blue: 0.1))
         .cornerRadius(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.red, lineWidth: 2)
-                .shadow(color: Color.red.opacity(0.6), radius: 10)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.red, lineWidth: 2))
     }
 
-    private var headtrickControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            checkRow(title: "Codigos", isOn: $codigosEnabled)
-            checkRow(title: "Headtrick", isOn: $headtrickEnabled)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Regular % Auxiliar:")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white)
-                    Spacer()
-                    Text("\(Int(regularAux))%")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundColor(.red)
-                }
-                Slider(value: $regularAux, in: 0...100, step: 1)
-                    .tint(.red)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Modo Sensi:")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.white)
-
-                Picker("Modo Sensi", selection: $sensiMode) {
-                    ForEach(sensiOptions, id: \.self) { option in
-                        Text(option).tag(option)
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.black.opacity(0.65))
-                .cornerRadius(6)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.blue.opacity(0.7), lineWidth: 1)
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Tipo de Mira:")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.white)
-
-                HStack(spacing: 20) {
-                    radioButton(title: "Precisa", value: "Precisa")
-                    radioButton(title: "Rapida", value: "Rapida")
-                }
-            }
-        }
-    }
-
-    private var bypassControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            checkRow(title: "Session Guard (Local)", isOn: $bypassEnabled)
-            Text("Rulează doar în interfața locală a aplicației.")
-                .font(.system(size: 12))
-                .foregroundColor(.gray)
-        }
-    }
-
-    private var fpsControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            checkRow(title: "UI Smooth Frame Preset", isOn: $fpsBoostEnabled)
-            Text("Profil selectat: \(sensiMode) • Auxiliar: \(Int(regularAux))%")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundColor(.gray)
-        }
-    }
-
-    private var settingsControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Utilizator: @dvdbous")
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .foregroundColor(.white)
-            Text("Chei active în memorie: 100 (dvd001 - dvd100)")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundColor(.gray)
-        }
-    }
-
-    private func checkRow(title: String, isOn: Binding<Bool>) -> some View {
+    private func toggleItem(_ title: String, isOn: Binding<Bool>) -> some View {
         Button(action: {
-            guard requireUnlocked() else { return }
+            guard isUnlocked else {
+                statusText = "DEBLOCHEAZĂ CU O CHEIE DVD"
+                return
+            }
             isOn.wrappedValue.toggle()
-            addLog("\(title.lowercased()).set(\(isOn.wrappedValue ? "ON" : "OFF"))")
+            pushLog("\(title): \(isOn.wrappedValue ? "ON" : "OFF")")
         }) {
             HStack(spacing: 10) {
                 RoundedRectangle(cornerRadius: 4)
@@ -351,7 +242,6 @@ struct ContentView: View {
                             .font(.system(size: 12, weight: .bold))
                             .foregroundColor(.white)
                     )
-
                 Text(title)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.white)
@@ -360,11 +250,14 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
-    private func radioButton(title: String, value: String) -> some View {
+    private func aimOption(_ title: String) -> some View {
         Button(action: {
-            guard requireUnlocked() else { return }
-            aimType = value
-            addLog("mira.type('\(value)') => OK")
+            guard isUnlocked else {
+                statusText = "DEBLOCHEAZĂ CU O CHEIE DVD"
+                return
+            }
+            aimType = title
+            pushLog("mira: \(title)")
         }) {
             HStack(spacing: 8) {
                 Circle()
@@ -372,10 +265,9 @@ struct ContentView: View {
                     .frame(width: 18, height: 18)
                     .overlay(
                         Circle()
-                            .fill(aimType == value ? Color.red : Color.clear)
+                            .fill(aimType == title ? Color.red : Color.clear)
                             .frame(width: 10, height: 10)
                     )
-
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white)
@@ -384,107 +276,73 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
-    // Selector rapid pentru cele 100 de chei dvd001..dvd100
-    private var keysPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("LISTĂ CHEI DVD (dvd001 – dvd100)")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.85))
-                Spacer()
-                Text("100 CHEI")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(.red)
+    private var keyPickerBox: some View {
+        HStack(spacing: 8) {
+            Picker("Cheie DVD", selection: $selectedKey) {
+                ForEach(keyList, id: \.self) { item in
+                    Text(item).tag(item)
+                }
             }
+            .pickerStyle(.menu)
+            .tint(.white)
 
-            HStack(spacing: 8) {
-                Picker("Cheie DVD", selection: $copiedKey) {
-                    ForEach(sampleKeysList, id: \.self) { k in
-                        Text(k).tag(k)
-                    }
-                }
-                .pickerStyle(.menu)
-                .tint(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.black.opacity(0.65))
-                .cornerRadius(8)
+            Spacer()
 
-                Button(action: {
-                    keyInput = copiedKey
-                    UIPasteboard.general.string = copiedKey
-                    addLog("key.selected('\(copiedKey)') => copied")
-                }) {
-                    Text("Folosește")
-                        .font(.system(size: 12, weight: .bold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.red.opacity(0.85))
-                        .foregroundColor(.white)
-                        .cornerRadius(8)
-                }
+            Button(action: {
+                keyInput = selectedKey
+                pushLog("selected: \(selectedKey)")
+            }) {
+                Text("Folosește")
+                    .font(.system(size: 12, weight: .bold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.red)
+                    .foregroundColor(.white)
+                    .cornerRadius(8)
             }
         }
         .padding(12)
-        .background(Color(red: 0.09, green: 0.09, blue: 0.11).opacity(0.92))
+        .background(Color(red: 0.09, green: 0.09, blue: 0.11))
         .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.red.opacity(0.45), lineWidth: 1)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.5), lineWidth: 1))
     }
 
-    private var consoleCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(">_ LOG")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundColor(.gray)
-
-            ForEach(Array(logs.suffix(5).enumerated()), id: \.offset) { _, line in
+    private var logBox: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(logs.suffix(4).enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.green.opacity(0.9))
+                    .foregroundColor(.green)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(12)
+        .padding(10)
         .background(Color.black.opacity(0.75))
         .cornerRadius(10)
     }
 
-    private func unlockWithKey() {
+    private func checkKey() {
         if isUnlocked {
             isUnlocked = false
             statusText = "BLOCAT • INTRODU O CHEIE DVD"
-            addLog("session.locked() => OK")
+            pushLog("locked")
             return
         }
 
         let clean = keyInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if validKeys.contains(clean) && clean.hasPrefix("dvd") {
+        if validKeys.contains(clean) {
             isUnlocked = true
-            statusText = "ACTIV • CHEIE VALIDĂ (\(clean))"
-            addLog("auth.ok(user='@dvdbous', key='\(clean)')")
+            statusText = "ACTIV • \(clean)"
+            pushLog("auth ok: \(clean)")
         } else {
             isUnlocked = false
-            statusText = "CHEIE INVALIDĂ • FOLOSEȘTE dvd001..dvd100"
-            addLog("auth.fail(key='\(clean)')")
+            statusText = "CHEIE INVALIDĂ (dvd001..dvd100)"
+            pushLog("auth fail: \(clean)")
         }
     }
 
-    private func requireUnlocked() -> Bool {
-        if !isUnlocked {
-            statusText = "DEBLOCHEAZĂ MAI ÎNTÂI CU O CHEIE DVD"
-            addLog("denied: unlock key first")
-            return false
-        }
-        return true
-    }
-
-    private func addLog(_ msg: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        logs.append("[\(formatter.string(from: Date()))] \(msg)")
+    private func pushLog(_ msg: String) {
+        logs.append("[LOG] \(msg)")
     }
 }
 
