@@ -1,295 +1,344 @@
 import SwiftUI
 
-private enum LogoPalette: String, CaseIterable, Identifiable {
-    case rainbow = "Rainbow"
-    case red = "Ruby"
-    case blue = "Ocean"
-    case green = "Mint"
-    case purple = "Violet"
-
-    var id: String { rawValue }
-
-    var color: Color {
-        switch self {
-        case .rainbow: .white
-        case .red: Color(red: 1.00, green: 0.29, blue: 0.35)
-        case .blue: Color(red: 0.27, green: 0.66, blue: 1.00)
-        case .green: Color(red: 0.26, green: 0.91, blue: 0.65)
-        case .purple: Color(red: 0.72, green: 0.48, blue: 1.00)
-        }
-    }
+struct PanelModule: Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String
+    let logCommand: String
+    var isEnabled: Bool
 }
 
 struct ContentView: View {
-    @State private var isPlaying = true
-    @State private var startedAt = Date()
-    @State private var pausedAt: Date?
-    @State private var totalPausedTime: TimeInterval = 0
-    @State private var speed = 1.0
-    @State private var palette: LogoPalette = .rainbow
-    @State private var hitCount = 0
+    @State private var keyInput: String = ""
+    @State private var isUnlocked: Bool = false
+    @State private var authMessage: String = "Introdu cheia pentru a debloca panoul"
+    @State private var selectedMode: String = "FF Normal"
+    @State private var logs: [String] = [
+        "[BOOT] dvdsefu control interface initialized",
+        "[READY] Waiting for key verification..."
+    ]
 
-    private let logoSize = CGSize(width: 156, height: 94)
+    @State private var modules: [PanelModule] = [
+        PanelModule(
+            title: "Sensibilitate Stabilă",
+            subtitle: "Profil local de control al sensibilității",
+            logCommand: "profile.sens.apply(mode='stable')",
+            isEnabled: false
+        ),
+        PanelModule(
+            title: "Curbă Drag UI",
+            subtitle: "Preset vizual de răspuns la glisare",
+            logCommand: "ui.drag_curve.set(preset='smooth')",
+            isEnabled: false
+        ),
+        PanelModule(
+            title: "Asistență Vizuală Țintă",
+            subtitle: "Indicator vizual local în panou",
+            logCommand: "hud.target_indicator.toggle()",
+            isEnabled: false
+        ),
+        PanelModule(
+            title: "Radar Local UI",
+            subtitle: "Afișare markere demonstrative pe ecran",
+            logCommand: "hud.markers.render(radius='local')",
+            isEnabled: false
+        ),
+        PanelModule(
+            title: "Stabilizare Mișcare",
+            subtitle: "Ajustare parametru local de amortizare",
+            logCommand: "motion.dampening.tune(level='med')",
+            isEnabled: false
+        ),
+        PanelModule(
+            title: "Semnal Vizual Distanță",
+            subtitle: "Preset grafic de contrast în interfață",
+            logCommand: "gfx.contrast_hint.enable()",
+            isEnabled: false
+        ),
+        PanelModule(
+            title: "Mod FPS Fluid",
+            subtitle: "Reduce animațiile grele din panou",
+            logCommand: "ui.animations.throttle(target='60fps')",
+            isEnabled: false
+        ),
+        PanelModule(
+            title: "Răspuns Atingere Rapid",
+            subtitle: "Optimizare locală a gesturilor în view",
+            logCommand: "touch.gesture_latency.optimize()",
+            isEnabled: false
+        )
+    ]
 
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
-                .padding(.bottom, 18)
+    private let modes = ["FF Normal", "FF MAX", "DVD Mode"]
+    private let requiredKey = "dvdsefu"
 
-            GeometryReader { geometry in
-                let canvasSize = geometry.size
-                let now = isPlaying ? Date() : (pausedAt ?? Date())
-                let elapsed = max(0, now.timeIntervalSince(startedAt) - totalPausedTime)
-                let x = reflectedPosition(
-                    start: canvasSize.width / 2,
-                    velocity: 150 * speed,
-                    minimum: logoSize.width / 2 + 12,
-                    maximum: canvasSize.width - logoSize.width / 2 - 12,
-                    elapsed: elapsed
-                )
-                let y = reflectedPosition(
-                    start: canvasSize.height / 2,
-                    velocity: 105 * speed,
-                    minimum: logoSize.height / 2 + 12,
-                    maximum: canvasSize.height - logoSize.height / 2 - 12,
-                    elapsed: elapsed
-                )
-
-                ZStack {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .fill(Color(red: 0.055, green: 0.065, blue: 0.09))
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
-                        .strokeBorder(.white.opacity(0.08), lineWidth: 1)
-
-                    GridPattern()
-                        .stroke(.white.opacity(0.035), lineWidth: 1)
-                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-
-                    DVDLogo(color: logoColor(at: hitCount))
-                        .frame(width: logoSize.width, height: logoSize.height)
-                        .position(x: x, y: y)
-                        .shadow(color: logoColor(at: hitCount).opacity(0.24), radius: 24)
-
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(isPlaying ? Color.green : Color.orange)
-                                .frame(width: 7, height: 7)
-                            Text(isPlaying ? "SCREEN SAVER ACTIVE" : "PAUSED")
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .tracking(1.4)
-                                .foregroundStyle(.white.opacity(0.42))
-                        }
-                        .padding(.bottom, 18)
-                    }
-                }
-                .clipped()
-            }
-            .padding(.horizontal, 18)
-            .layoutPriority(1)
-
-            controls
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
-                .padding(.bottom, 24)
-        }
-        .background(Color(red: 0.035, green: 0.04, blue: 0.055).ignoresSafeArea())
-        .foregroundStyle(.white)
-        .onReceive(Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()) { _ in
-            guard isPlaying else { return }
-            let now = Date()
-            let elapsed = now.timeIntervalSince(startedAt) - totalPausedTime
-            let size = UIScreen.main.bounds.size
-            let x = reflectedPosition(start: size.width / 2, velocity: 150 * speed,
-                                      minimum: logoSize.width / 2 + 12,
-                                      maximum: size.width - logoSize.width / 2 - 12,
-                                      elapsed: elapsed)
-            let y = reflectedPosition(start: size.height / 2, velocity: 105 * speed,
-                                      minimum: logoSize.height / 2 + 12,
-                                      maximum: size.height - logoSize.height / 2 - 12,
-                                      elapsed: elapsed)
-            if x <= logoSize.width / 2 + 13 || x >= size.width - logoSize.width / 2 - 13 {
-                hitCount += 1
-            }
-            if y <= logoSize.height / 2 + 13 || y >= size.height - logoSize.height / 2 - 13 {
-                hitCount += 1
-            }
-        }
+    private var activeCount: Int {
+        modules.filter { $0.isEnabled }.count
     }
 
-    private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("DVD PANEL")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .tracking(2.2)
-                    .foregroundStyle(.white.opacity(0.48))
-                Text("The classic, in motion.")
-                    .font(.system(size: 21, weight: .semibold, design: .rounded))
+    var body: some View {
+        ZStack {
+            Color(red: 0.06, green: 0.06, blue: 0.07)
+                .ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    headerCard
+                    keyAuthCard
+                    modeSelectorCard
+                    modulesCard
+                    consoleCard
+                }
+                .padding(14)
             }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var headerCard: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.white.opacity(0.08))
+                .frame(width: 48, height: 48)
+                .overlay(
+                    Text("DVD")
+                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("DVD Panel • dvdsefu")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(.white)
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(isUnlocked ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text(isUnlocked ? "Autentificat • Activ" : "Blocat • Necesită cheie")
+                        .font(.system(size: 12))
+                        .foregroundColor(.gray)
+                }
+            }
+
             Spacer()
-            Image(systemName: "sparkles")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.cyan)
-                .frame(width: 42, height: 42)
-                .background(.white.opacity(0.06), in: Circle())
+
+            Text("\(activeCount)/\(modules.count)")
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.08))
+                .cornerRadius(8)
+                .foregroundColor(.white)
         }
+        .padding(12)
+        .background(Color(red: 0.11, green: 0.11, blue: 0.13))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
     }
 
-    private var controls: some View {
-        VStack(spacing: 18) {
-            HStack {
-                Label("DISPLAY", systemImage: "slider.horizontal.3")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .tracking(1.5)
-                    .foregroundStyle(.white.opacity(0.45))
-                Spacer()
-                Text("\(hitCount) BOUNCES")
-                    .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
-                    .tracking(1.2)
-                    .foregroundStyle(.white.opacity(0.35))
-            }
+    private var keyAuthCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(authMessage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(isUnlocked ? .green : .gray)
 
-            HStack(spacing: 12) {
-                Button(action: togglePlayback) {
-                    Label(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .foregroundStyle(Color.black.opacity(0.85))
+            HStack(spacing: 8) {
+                SecureField("Introdu cheia (ex: dvdsefu)", text: $keyInput)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(10)
+                    .background(Color.black.opacity(0.45))
+                    .cornerRadius(8)
+                    .foregroundColor(.white)
+
+                Button(action: verifyKey) {
+                    Text(isUnlocked ? "Blochează" : "Verifică")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(isUnlocked ? Color.red.opacity(0.8) : Color.white)
+                        .foregroundColor(isUnlocked ? .white : .black)
+                        .cornerRadius(8)
                 }
-                .buttonStyle(.plain)
-
-                Button(action: reset) {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 48, height: 48)
-                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Reset animation")
             }
+        }
+        .padding(12)
+        .background(Color(red: 0.11, green: 0.11, blue: 0.13))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
 
-            HStack(spacing: 12) {
-                Image(systemName: "hare")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.55))
-                Slider(value: $speed, in: 0.4...2.4, step: 0.1)
-                    .tint(.cyan)
-                Image(systemName: "rabbit")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.55))
-                Text(String(format: "%.1fx", speed))
-                    .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.7))
-                    .frame(width: 35, alignment: .trailing)
-            }
-
+    private var modeSelectorCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("COLOR")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .tracking(1.5)
-                    .foregroundStyle(.white.opacity(0.45))
+                Text("PROFIL / MOD")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.gray)
                 Spacer()
-                ForEach(LogoPalette.allCases) { option in
-                    Button {
-                        palette = option
-                    } label: {
-                        Circle()
-                            .fill(option == .rainbow ? LinearGradient(colors: [.cyan, .purple, .pink, .orange], startPoint: .topLeading, endPoint: .bottomTrailing) : LinearGradient(colors: [option.color, option.color], startPoint: .top, endPoint: .bottom))
-                            .frame(width: 23, height: 23)
-                            .overlay(Circle().strokeBorder(.white.opacity(palette == option ? 0.9 : 0), lineWidth: 2).padding(-4))
-                            .frame(width: 32, height: 32)
+                Text(selectedMode.uppercased())
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.gray)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(modes, id: \.self) { mode in
+                    Button(action: {
+                        selectedMode = mode
+                        appendLog("mode.select('\(mode)') => OK")
+                    }) {
+                        Text(mode)
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(selectedMode == mode ? Color.white : Color.white.opacity(0.06))
+                            .foregroundColor(selectedMode == mode ? .black : .white)
+                            .cornerRadius(8)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(option.rawValue)
-                    .accessibilityAddTraits(palette == option ? .isSelected : [])
                 }
             }
         }
-        .padding(16)
-        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.06), lineWidth: 1))
+        .padding(12)
+        .background(Color(red: 0.11, green: 0.11, blue: 0.13))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
     }
 
-    private func togglePlayback() {
-        if isPlaying {
-            pausedAt = Date()
-            isPlaying = false
-        } else {
-            if let pausedAt {
-                totalPausedTime += Date().timeIntervalSince(pausedAt)
+    private var modulesCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("FUNCȚII PRINCIPALE")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.gray)
+                Spacer()
+                Text(activeCount == 0 ? "DEZACTIVAT" : "\(activeCount) ACTIVE")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.gray)
             }
-            self.pausedAt = nil
-            isPlaying = true
+            .padding(.bottom, 10)
+
+            VStack(spacing: 8) {
+                ForEach($modules) { $module in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(module.isEnabled ? Color.green : Color.gray.opacity(0.5))
+                                    .frame(width: 7, height: 7)
+                                Text(module.title)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(.white)
+                            }
+                            Text(module.subtitle)
+                                .font(.system(size: 12))
+                                .foregroundColor(.gray)
+                        }
+
+                        Spacer()
+
+                        Toggle("", isOn: Binding(
+                            get: { module.isEnabled },
+                            set: { newValue in
+                                guard isUnlocked else {
+                                    authMessage = "Introdu cheia dvdsefu înainte să activezi funcții!"
+                                    appendLog("auth.denied(key='\(keyInput)') => LOCKED")
+                                    return
+                                }
+                                module.isEnabled = newValue
+                                let status = newValue ? "ON" : "OFF"
+                                appendLog("\(module.logCommand) => \(status)")
+                            }
+                        ))
+                        .labelsHidden()
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.03))
+                    .cornerRadius(9)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color(red: 0.11, green: 0.11, blue: 0.13))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var consoleCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(">_ JURNAL EXECUȚIE")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.gray)
+                Spacer()
+                Button("Șterge log") {
+                    logs.removeAll()
+                }
+                .font(.system(size: 12))
+                .foregroundColor(.gray)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(logs.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.green.opacity(0.9))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(10)
+            .background(Color.black.opacity(0.55))
+            .cornerRadius(8)
+        }
+        .padding(12)
+        .background(Color(red: 0.11, green: 0.11, blue: 0.13))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func verifyKey() {
+        if isUnlocked {
+            isUnlocked = false
+            for idx in modules.indices {
+                modules[idx].isEnabled = false
+            }
+            authMessage = "Panou blocat."
+            appendLog("session.lock() => OK")
+            return
+        }
+
+        let clean = keyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean == requiredKey {
+            isUnlocked = true
+            authMessage = "Autentificare reușită cu cheia dvdsefu!"
+            appendLog("auth.verify(key='dvdsefu') => OK")
+            appendLog("target = '\(selectedMode)'")
+        } else {
+            isUnlocked = false
+            authMessage = "Cheie greșită. Încearcă dvdsefu."
+            appendLog("auth.verify(key='\(clean)') => INVALID")
         }
     }
 
-    private func reset() {
-        startedAt = Date()
-        totalPausedTime = 0
-        pausedAt = isPlaying ? nil : Date()
-        hitCount = 0
-    }
-
-    private func logoColor(at bounce: Int) -> Color {
-        guard palette == .rainbow else { return palette.color }
-        let colors: [Color] = [.cyan, .pink, .orange, .green, .purple, .blue]
-        return colors[(bounce / 2) % colors.count]
-    }
-
-    private func reflectedPosition(start: CGFloat, velocity: CGFloat, minimum: CGFloat, maximum: CGFloat, elapsed: TimeInterval) -> CGFloat {
-        guard maximum > minimum else { return (minimum + maximum) / 2 }
-        let range = maximum - minimum
-        let period = 2 * range
-        let raw = (start - minimum + velocity * elapsed).truncatingRemainder(dividingBy: period)
-        let phase = raw >= 0 ? raw : raw + period
-        return minimum + (phase <= range ? phase : period - phase)
-    }
-}
-
-private struct DVDLogo: View {
-    let color: Color
-
-    var body: some View {
-        VStack(spacing: -8) {
-            Text("DVD")
-                .font(.system(size: 57, weight: .black, design: .rounded))
-                .tracking(-5)
-                .minimumScaleFactor(0.7)
-                .lineLimit(1)
-            Text("VIDEO")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
-                .tracking(5.5)
-                .padding(.leading, 5)
-        }
-        .foregroundStyle(color)
-        .overlay(alignment: .bottom) {
-            Ellipse()
-                .stroke(color.opacity(0.75), lineWidth: 2)
-                .frame(width: 142, height: 12)
-                .offset(y: 8)
-        }
-    }
-}
-
-private struct GridPattern: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        stride(from: 0, through: rect.width, by: 28).forEach { x in
-            path.move(to: CGPoint(x: x, y: 0))
-            path.addLine(to: CGPoint(x: x, y: rect.height))
-        }
-        stride(from: 0, through: rect.height, by: 28).forEach { y in
-            path.move(to: CGPoint(x: 0, y: y))
-            path.addLine(to: CGPoint(x: rect.width, y: y))
-        }
-        return path
+    private func appendLog(_ text: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        let stamp = formatter.string(from: Date())
+        logs.append("[\(stamp)] $ \(text)")
     }
 }
 
