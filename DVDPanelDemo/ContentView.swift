@@ -1,457 +1,249 @@
 import SwiftUI
-import AVFoundation
+import UserNotifications
 
 struct ContentView: View {
-    private let validKeys: Set<String> = {
-        var set = Set<String>(["dvdsefu"])
-        for i in 1...100 {
-            set.insert(String(format: "dvd%03d", i))
-        }
-        return set
-    }()
+    @Environment(\.scenePhase) private var scenePhase
 
-    private let keyList: [String] = {
-        (1...100).map { String(format: "dvd%03d", i) }
-    }()
+    @AppStorage("dc_bot_token") private var botToken = ""
+    @AppStorage("dc_channel_id") private var channelID = ""
+    @AppStorage("dc_message") private var messageText = "Status update"
+    @AppStorage("dc_delay") private var delayInput = "2h"
+    @AppStorage("dc_max_per_min") private var maxPerMinuteInput = "30"
 
-    private let synthesizer = AVSpeechSynthesizer()
-
-    @State private var keyInput: String = ""
-    @State private var selectedKey: String = "dvd001"
-    @State private var isUnlocked: Bool = false
-    @State private var statusMessage: String = "LOCKED • ENTER DVD KEY"
-
-    // Patch-uri
-    @State private var aimDrag: Bool = false
-    @State private var aimNeck: Bool = false
-    @State private var antenna: Bool = false
-    @State private var fps144: Bool = false
-    @State private var aimBody: Bool = false
-    @State private var modSkin: Bool = false
-    @State private var magic: Bool = false
-
-    // Animație și jurnal
-    @State private var starOffset: CGFloat = 0
-    @State private var logs: [String] = [
-        "[BOOT] DVD EXTERNAL ready (100 dvd keys)",
-        "[LOCK] Enter dvd001..dvd100 or dvdsefu"
-    ]
-
-    private let tickTimer = Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()
+    @State private var isRunning = false
+    @State private var sentCount = 0
+    @State private var nextRunAt: Date? = nil
+    @State private var sendTimestamps: [Date] = []
+    @State private var logs: [String] = []
+    @State private var tickerTask: Task<Void, Never>? = nil
 
     var body: some View {
-        ZStack {
-            Color(red: 0.03, green: 0.05, blue: 0.07)
-                .ignoresSafeArea()
+        NavigationView {
+            Form {
+                Section(header: Text("Discord Token & Canal")) {
+                    SecureField("Lipește Bot Token aici", text: $botToken)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
 
-            fallingStarsLayer
-                .ignoresSafeArea()
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
-                    headerView
-                    deviceStatusCard
-                    keyAuthCard
-                    keyQuickSelectCard
-                    patchOptionsGrid
-                    launchAndActionButtons
-                    consoleCard
-                }
-                .padding(14)
-            }
-        }
-        .preferredColorScheme(.dark)
-        .onReceive(tickTimer) { _ in
-            starOffset += 3.5
-            if starOffset > 280 {
-                starOffset = 0
-            }
-        }
-    }
-
-    private var fallingStarsLayer: some View {
-        GeometryReader { geo in
-            ForEach(0..<30, id: \.self) { idx in
-                let xPos = CGFloat((idx * 53) % max(Int(geo.size.width), 120))
-                let baseY = CGFloat((idx * 41) % 280)
-                let yPos = (baseY + starOffset).truncatingRemainder(dividingBy: max(geo.size.height, 240))
-                Circle()
-                    .fill(idx % 4 == 0 ? Color(red: 0.0, green: 0.8, blue: 1.0).opacity(0.7) : Color.white.opacity(0.5))
-                    .frame(width: idx % 3 == 0 ? 3 : 1.5, height: idx % 3 == 0 ? 3 : 1.5)
-                    .position(x: xPos, y: yPos)
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    private var headerView: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(Color.blue.opacity(0.2))
-                    .frame(width: 58, height: 58)
-                Text("DVD")
-                    .font(.system(size: 16, weight: .black, design: .monospaced))
-                    .foregroundColor(Color(red: 0.0, green: 0.8, blue: 1.0))
-            }
-            .overlay(Circle().stroke(Color(red: 0.0, green: 0.8, blue: 1.0), lineWidth: 2))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("DVD EXTERNAL")
-                    .font(.system(size: 20, weight: .black))
-                    .foregroundColor(.white)
-                Text("PATCH CONTROL CENTER")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(Color(red: 0.0, green: 0.8, blue: 1.0))
-                Text("@dvdbous")
-                    .font(.system(size: 11))
-                    .foregroundColor(.gray)
-            }
-
-            Spacer()
-
-            Button(action: {
-                triggerFeedback()
-                speak("Settings")
-                appendLog("ui.settings() => OK")
-            }) {
-                Image(systemName: "gearshape.fill")
-                    .font(.title3)
-                    .foregroundColor(Color(red: 0.0, green: 0.8, blue: 1.0))
-                    .padding(10)
-                    .background(Color.blue.opacity(0.15))
-                    .clipShape(Circle())
-            }
-        }
-    }
-
-    private var deviceStatusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("🛡️ DEVICE STATUS")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundColor(Color(red: 0.0, green: 0.8, blue: 1.0))
-                .padding(.bottom, 4)
-
-            HStack {
-                Image(systemName: "applelogo")
-                    .foregroundColor(.white)
-                Text("iOS")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text("27.2.0")
-                    .font(.system(size: 13, design: .monospaced))
-            }
-
-            HStack {
-                Image(systemName: "iphone")
-                    .foregroundColor(.white)
-                Text("Device")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text("For All iOS")
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundColor(Color(red: 0.0, green: 0.8, blue: 1.0))
-            }
-
-            HStack {
-                Image(systemName: "checkmark.seal.fill")
-                    .foregroundColor(isUnlocked ? .green : .red)
-                Text("Support")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text(isUnlocked ? "ACTIVE" : "LOCK")
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundColor(isUnlocked ? .green : .red)
-            }
-        }
-        .padding(12)
-        .background(Color(red: 0.06, green: 0.09, blue: 0.12).opacity(0.9))
-        .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(red: 0.0, green: 0.6, blue: 0.8).opacity(0.4), lineWidth: 1))
-    }
-
-    private var keyAuthCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("KEY ACCESS (100 DVD KEYS)")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(.gray)
-                Spacer()
-                Text(isUnlocked ? "UNLOCKED" : "LOCKED")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(isUnlocked ? .green : .red)
-            }
-
-            HStack(spacing: 8) {
-                TextField("ex: dvd001 or dvdsefu", text: $keyInput)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.system(size: 13, design: .monospaced))
-                    .padding(10)
-                    .background(Color.black.opacity(0.5))
-                    .cornerRadius(8)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.blue.opacity(0.3), lineWidth: 1))
-
-                Button(action: verifyAndToggleKey) {
-                    Text(isUnlocked ? "Lock" : "Activate")
-                        .font(.system(size: 12, weight: .bold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(isUnlocked ? Color.gray.opacity(0.4) : Color(red: 0.0, green: 0.6, blue: 0.8))
-                        .foregroundColor(.white)
-                        .cornerRadius(8)
-                }
-            }
-        }
-        .padding(12)
-        .background(Color(red: 0.06, green: 0.09, blue: 0.12).opacity(0.9))
-        .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(red: 0.0, green: 0.6, blue: 0.8).opacity(0.3), lineWidth: 1))
-    }
-
-    private var keyQuickSelectCard: some View {
-        HStack(spacing: 8) {
-            Picker("DVD Key", selection: $selectedKey) {
-                ForEach(keyList, id: \.self) { k in
-                    Text(k).tag(k)
-                }
-            }
-            .pickerStyle(.menu)
-            .tint(.white)
-
-            Spacer()
-
-            Button(action: {
-                triggerFeedback()
-                keyInput = selectedKey
-                UIPasteboard.general.string = selectedKey
-                speak("Key selected")
-                appendLog("selected: \(selectedKey)")
-            }) {
-                Text("Use Key")
-                    .font(.system(size: 12, weight: .bold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.blue.opacity(0.3))
-                    .foregroundColor(.white)
-                    .cornerRadius(8)
-            }
-        }
-        .padding(12)
-        .background(Color(red: 0.06, green: 0.09, blue: 0.12).opacity(0.9))
-        .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(red: 0.0, green: 0.6, blue: 0.8).opacity(0.25), lineWidth: 1))
-    }
-
-    private var patchOptionsGrid: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("⚡ PATCH OPTIONS")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundColor(Color(red: 0.0, green: 0.8, blue: 1.0))
-                Spacer()
-                Text("SELECT TO ENABLE")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(.gray)
-            }
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                patchCard(title: "Aim Drag", isOn: $aimDrag)
-                patchCard(title: "Aim Neck", isOn: $aimNeck)
-                patchCard(title: "Antenna", isOn: $antenna)
-                patchCard(title: "144 FPS", isOn: $fps144)
-                patchCard(title: "Aim Body", isOn: $aimBody)
-                patchCard(title: "Mod Skin", isOn: $modSkin)
-                patchCard(title: "Magic", isOn: $magic)
-            }
-
-            Text("🔵 READY — \(statusMessage)")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundColor(.gray)
-                .padding(.top, 4)
-        }
-    }
-
-    private func patchCard(title: String, isOn: Binding<Bool>) -> some View {
-        Button(action: {
-            guard isUnlocked else {
-                speak("Locked")
-                appendLog("access denied: key required")
-                return
-            }
-            triggerFeedback()
-            isOn.wrappedValue.toggle()
-            speak(isOn.wrappedValue ? "\(title) on" : "\(title) off")
-            appendLog("\(title): \(isOn.wrappedValue ? "ENABLED" : "DISABLED")")
-        }) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: "bolt.fill")
-                        .foregroundColor(isOn.wrappedValue ? Color(red: 0.0, green: 0.8, blue: 1.0) : .gray)
-                    Spacer()
-                    Text(isOn.wrappedValue ? "ON" : "OFF")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundColor(isOn.wrappedValue ? Color(red: 0.0, green: 0.8, blue: 1.0) : .gray)
+                    TextField("Lipește Channel ID aici", text: $channelID)
+                        .keyboardType(.numberPad)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
                 }
 
-                Text(title)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.white)
+                Section(header: Text("Mesaj & Delay")) {
+                    TextField("Lipește mesajul aici", text: $messageText)
 
-                Text("FREE FIRE • NORMAL")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.gray)
-
-                Text(isOn.wrappedValue ? "● PATCH ACTIVE" : "● ACTIVATE PATCH")
-                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
-                    .foregroundColor(isOn.wrappedValue ? .green : .gray)
-            }
-            .padding(10)
-            .background(Color(red: 0.05, green: 0.08, blue: 0.12).opacity(0.9))
-            .cornerRadius(10)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(isOn.wrappedValue ? Color(red: 0.0, green: 0.8, blue: 1.0) : Color.blue.opacity(0.15), lineWidth: 1.5)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var launchAndActionButtons: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Button(action: {
-                    guard isUnlocked else {
-                        speak("Locked")
-                        return
+                    HStack {
+                        TextField("Delay (ex: 30s, 10m, 2h)", text: $delayInput)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                        Button("30s") { delayInput = "30s"; syncNextRun() }
+                        Button("10m") { delayInput = "10m"; syncNextRun() }
+                        Button("2h") { delayInput = "2h"; syncNextRun() }
                     }
-                    triggerFeedback()
-                    speak("Launching")
-                    appendLog("launch: Free Fire Normal [local]")
-                }) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Image(systemName: "arrow.up.right.square")
-                            .foregroundColor(.white)
-                        Text("FF NORMAL")
-                            .font(.system(size: 12, weight: .bold))
-                        Text("Free Fire Normal")
-                            .font(.system(size: 9))
-                            .foregroundColor(.gray)
+                    .buttonStyle(.bordered)
+
+                    HStack {
+                        Text("Limită / min:")
+                        TextField("30", text: $maxPerMinuteInput)
+                            .keyboardType(.numberPad)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(Color.blue.opacity(0.2))
-                    .cornerRadius(8)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.blue.opacity(0.3), lineWidth: 1))
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Image(systemName: "lock.fill")
-                        .foregroundColor(.gray)
-                    Text("FF MAX")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(.gray)
-                    Text("Locked • Coming Soon")
-                        .font(.system(size: 9))
-                        .foregroundColor(.gray)
+                Section(header: Text("Control Buclă")) {
+                    HStack(spacing: 12) {
+                        Button(action: startLoop) {
+                            Label("Start", systemImage: "play.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        .disabled(isRunning || cleanedToken.isEmpty || cleanedChannelID.isEmpty)
+
+                        Button(action: stopLoop) {
+                            Label("Stop", systemImage: "stop.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .disabled(!isRunning)
+                    }
+
+                    Text("Stare: \(isRunning ? "ACTIV" : "OPRIT") | Trimise: \(sentCount)")
+                        .font(.footnote)
+
+                    if let next = nextRunAt, isRunning {
+                        Text("Următoarea trimitere: \(next.formatted(date: .omitted, time: .standard))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color.gray.opacity(0.1))
-                .cornerRadius(8)
+
+                Section(header: Text("Log")) {
+                    if logs.isEmpty {
+                        Text("Nicio acțiune încă.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(Array(logs.prefix(20).enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(.caption2, design: .monospaced))
+                        }
+                    }
+                }
             }
-
-            Button(action: {
-                triggerFeedback()
-                speak("Cache cleared")
-                appendLog("action: Clean Cache & Temp (OK)")
-            }) {
-                HStack {
-                    Image(systemName: "trash")
-                    Text("Clean Cache & Temp")
-                        .font(.system(size: 12, weight: .bold))
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(12)
-                .background(Color.red.opacity(0.2))
-                .cornerRadius(8)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.35), lineWidth: 1))
+            .navigationTitle("DVD Discord Panel")
+        }
+        .onChange(of: scenePhase) { newPhase in
+            if newPhase == .active && isRunning {
+                Task { await checkAndSendIfDue() }
             }
         }
     }
 
-    private var consoleCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(">_ LIVE LOG")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundColor(.gray)
-
-            ForEach(Array(logs.suffix(4).enumerated()), id: \.offset) { _, log in
-                Text(log)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.green)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+    private var cleanedToken: String {
+        var t = botToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.lowercased().hasPrefix("bot ") {
+            t = String(t.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        .padding(10)
-        .background(Color.black.opacity(0.8))
-        .cornerRadius(10)
+        return t
     }
 
-    private func verifyAndToggleKey() {
-        triggerFeedback()
+    private var cleanedChannelID: String {
+        channelID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
-        if isUnlocked {
-            isUnlocked = false
-            statusMessage = "LOCKED • ENTER DVD KEY"
-            speak("Locked")
-            appendLog("action: auth.locked()")
+    private func parseSeconds(_ raw: String) -> Double {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: ",", with: ".")
+        if s.hasSuffix("h"), let v = Double(s.dropLast()) { return max(0.0, v * 3600) }
+        if s.hasSuffix("m"), let v = Double(s.dropLast()) { return max(0.0, v * 60) }
+        if s.hasSuffix("s"), let v = Double(s.dropLast()) { return max(0.0, v) }
+        return max(0.0, Double(s) ?? 60.0)
+    }
+
+    private func maxSendsPerMinute() -> Int {
+        max(1, Int(maxPerMinuteInput.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 30)
+    }
+
+    private func canSendNow() -> Bool {
+        let now = Date()
+        sendTimestamps.removeAll { now.timeIntervalSince($0) >= 60.0 }
+        return sendTimestamps.count < maxSendsPerMinute()
+    }
+
+    private func addLog(_ text: String) {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        logs.insert("[\(df.string(from: Date()))] \(text)", at: 0)
+    }
+
+    private func requestNotificationPermissionIfNeeded() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private func scheduleLocalReminder(at date: Date) {
+        let interval = date.timeIntervalSinceNow
+        guard interval >= 1 else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "DVD Discord Panel"
+        content.body = "A ajuns timpul pentru următorul mesaj pe Discord."
+        content.sound = .default
+
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
+        let req = UNNotificationRequest(identifier: "dvd_discord_tick", content: content, trigger: trigger)
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["dvd_discord_tick"])
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    private func syncNextRun() {
+        guard isRunning else { return }
+        let wait = parseSeconds(delayInput)
+        let target = Date().addingTimeInterval(wait)
+        nextRunAt = target
+        scheduleLocalReminder(at: target)
+    }
+
+    private func startLoop() {
+        guard !isRunning else { return }
+        requestNotificationPermissionIfNeeded()
+        isRunning = true
+        nextRunAt = Date()
+        addLog("Buclă pornită")
+
+        tickerTask = Task {
+            await checkAndSendIfDue()
+            while !Task.isCancelled && isRunning {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                await checkAndSendIfDue()
+            }
+        }
+    }
+
+    private func stopLoop() {
+        tickerTask?.cancel()
+        tickerTask = nil
+        isRunning = false
+        nextRunAt = nil
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["dvd_discord_tick"])
+        addLog("Buclă oprită")
+    }
+
+    private func checkAndSendIfDue() async {
+        guard isRunning, let target = nextRunAt else { return }
+        guard Date() >= target else { return }
+
+        guard canSendNow() else {
+            addLog("Limită / min atinsă, aștept fereastra de 60s")
             return
         }
 
-        let cleanInput = keyInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if validKeys.contains(cleanInput) {
-            isUnlocked = true
-            statusMessage = "ACTIVE • \(cleanInput.uppercased())"
-            speak("Unlocked")
-            appendLog("auth: ok(key='\(cleanInput)')")
+        sendTimestamps.append(Date())
+        let status = await sendDiscordMessage(token: cleanedToken, channelID: cleanedChannelID, text: messageText)
+        if status == .ok {
+            sentCount += 1
+            addLog("Trimis pe Discord (#\(sentCount))")
+        } else if status == .rateLimited {
+            addLog("Rate limit Discord (429)")
         } else {
-            isUnlocked = false
-            statusMessage = "INVALID KEY"
-            speak("Invalid key")
-            appendLog("auth: fail(key='\(cleanInput)')")
-        }
-    }
-
-    private func speak(_ text: String) {
-        if synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
+            addLog("Eroare trimitere (verifică token / channel ID)")
         }
 
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
-        try? session.setActive(true)
-
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
-        utterance.rate = 0.54
-        utterance.pitchMultiplier = 1.0
-        utterance.volume = 1.0
-        synthesizer.speak(utterance)
+        let wait = parseSeconds(delayInput)
+        let next = Date().addingTimeInterval(wait)
+        nextRunAt = next
+        scheduleLocalReminder(at: next)
     }
 
-    private func triggerFeedback() {
-        let generator = UIImpactFeedbackGenerator(style: .medium)
-        generator.prepare()
-        generator.impactOccurred()
+    private enum SendResult {
+        case ok
+        case rateLimited
+        case failed
     }
 
-    private func appendLog(_ entry: String) {
-        logs.append("[LOG] \(entry)")
-    }
-}
+    private func sendDiscordMessage(token: String, channelID: String, text: String) async -> SendResult {
+        guard let url = URL(string: "https://discord.com/api/v10/channels/\(channelID)/messages") else {
+            return .failed
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-#Preview {
-    ContentView()
+        let payload: [String: Any] = ["content": text]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return .failed }
+            if (200...299).contains(http.statusCode) { return .ok }
+            if http.statusCode == 429 { return .rateLimited }
+            return .failed
+        } catch {
+            return .failed
+        }
+    }
 }
