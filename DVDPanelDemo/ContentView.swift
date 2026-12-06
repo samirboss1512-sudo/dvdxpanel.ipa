@@ -1,6 +1,17 @@
 import SwiftUI
 import UserNotifications
 
+private struct GlowParticle: Identifiable {
+    let id = UUID()
+    var xRatio: CGFloat
+    var yRatio: CGFloat
+    var speed: CGFloat
+    var size: CGFloat
+    var opacity: Double
+    var rotation: Double
+    var isRedAccent: Bool
+}
+
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
@@ -13,165 +24,414 @@ struct ContentView: View {
     @AppStorage("dc_bot_token") private var botToken = ""
     @AppStorage("dc_channel_id") private var channelID = ""
     @AppStorage("dc_message") private var messageText = "Status update"
-    @AppStorage("dc_delay") private var delayInput = "2h"
-    @AppStorage("dc_max_per_min") private var maxPerMinuteInput = "30"
+    @AppStorage("dc_delay") private var delayInput = "2s"
 
     @State private var keyError = ""
     @State private var isRunning = false
     @State private var sentCount = 0
     @State private var nextRunAt: Date? = nil
-    @State private var sendTimestamps: [Date] = []
     @State private var logs: [String] = []
     @State private var tickerTask: Task<Void, Never>? = nil
+
+    // Efecte 3D și particule neon discrete
+    @State private var particles: [GlowParticle] = []
+    @State private var tilt3D: CGSize = .zero
 
     private let permanentKey = "gipsiboss"
     private let threeDaysSeconds: Double = 3 * 24 * 60 * 60
 
+    private let neonPurple = Color(red: 0.72, green: 0.18, blue: 0.96)
+    private let neonRed = Color(red: 0.96, green: 0.18, blue: 0.36)
+
+    private var normalizedActiveKey: String {
+        activeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     private var isKeyValid: Bool {
-        let current = activeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if current.isEmpty { return false }
-        if current == permanentKey { return true }
+        if normalizedActiveKey.isEmpty { return false }
+        if normalizedActiveKey == permanentKey { return true }
         return Date().timeIntervalSince1970 < keyExpiresAt
     }
 
     private var keyStatusLabel: String {
-        let current = activeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if current.isEmpty { return "Fără cheie activă" }
-        if current == permanentKey { return "Cheie permanentă: gipsiboss" }
+        if normalizedActiveKey.isEmpty { return "Key inactiv" }
+        if normalizedActiveKey == permanentKey { return "PERMANENT • gipsiboss" }
         let remaining = keyExpiresAt - Date().timeIntervalSince1970
-        if remaining <= 0 { return "Cheia de 3 zile a expirat" }
-        let hours = Int(remaining / 3600)
-        let mins = Int((remaining.truncatingRemainder(dividingBy: 3600)) / 60)
-        return "Cheie 3 zile (\(current)) — expiră în \(hours)h \(mins)m"
+        if remaining <= 0 { return "Key 3 zile expirat" }
+        let hours = max(0, Int(remaining / 3600))
+        let mins = max(0, Int((remaining.truncatingRemainder(dividingBy: 3600)) / 60))
+        return "3 ZILE (\(normalizedActiveKey)) • \(hours)h \(mins)m"
     }
 
     var body: some View {
-        NavigationView {
-            Form {
-                Section(header: Text("Acces Key")) {
-                    TextField("Introdu key (ex: gipsiboss sau key 3 zile)", text: $keyInput)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.08, green: 0.02, blue: 0.14),
+                    Color(red: 0.15, green: 0.03, blue: 0.11),
+                    Color(red: 0.04, green: 0.01, blue: 0.06)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
 
-                    HStack(spacing: 10) {
-                        Button("Activează Key") {
-                            activateKey()
-                        }
-                        .buttonStyle(.borderedProminent)
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+                Canvas { context, size in
+                    for p in particles {
+                        let px = p.xRatio * size.width
+                        let py = p.yRatio * size.height
+                        let baseColor = p.isRedAccent ? neonRed : neonPurple
 
-                        if !activeKey.isEmpty {
-                            Button("Deconectează") {
-                                lockPanel()
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(.red)
-                        }
-                    }
+                        var haloCtx = context
+                        haloCtx.opacity = min(0.75, p.opacity * 0.28)
+                        let haloRect = CGRect(
+                            x: px - p.size * 1.2,
+                            y: py - p.size * 1.2,
+                            width: p.size * 2.4,
+                            height: p.size * 2.4
+                        )
+                        haloCtx.fill(Path(ellipseIn: haloRect), with: .color(baseColor))
 
-                    Text(keyStatusLabel)
-                        .font(.caption)
-                        .foregroundColor(isKeyValid ? .green : .secondary)
-
-                    if !keyError.isEmpty {
-                        Text(keyError)
-                            .font(.caption)
-                            .foregroundColor(.red)
+                        var coreCtx = context
+                        coreCtx.opacity = p.opacity * 0.85
+                        coreCtx.translateBy(x: px, y: py)
+                        coreCtx.rotate(by: .degrees(p.rotation))
+                        let rect = CGRect(x: -p.size / 2, y: -p.size / 2, width: p.size, height: p.size)
+                        coreCtx.fill(
+                            Path(roundedRect: rect, cornerRadius: p.size * 0.25),
+                            with: .color(p.isRedAccent ? Color(red: 1.0, green: 0.58, blue: 0.68) : Color(red: 0.88, green: 0.66, blue: 1.0))
+                        )
                     }
                 }
-
-                if isKeyValid {
-                    Section(header: Text("Discord Token & Canal")) {
-                        SecureField("Lipește Bot Token aici", text: $botToken)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-
-                        TextField("Lipește Channel ID aici", text: $channelID)
-                            .keyboardType(.numberPad)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                    }
-
-                    Section(header: Text("Mesaj & Delay")) {
-                        TextField("Lipește mesajul aici", text: $messageText)
-
-                        HStack {
-                            TextField("Delay (ex: 30s, 10m, 2h)", text: $delayInput)
-                                .autocapitalization(.none)
-                                .disableAutocorrection(true)
-                            Button("30s") { delayInput = "30s"; syncNextRun() }
-                            Button("10m") { delayInput = "10m"; syncNextRun() }
-                            Button("2h") { delayInput = "2h"; syncNextRun() }
-                        }
-                        .buttonStyle(.bordered)
-
-                        HStack {
-                            Text("Limită / min:")
-                            TextField("30", text: $maxPerMinuteInput)
-                                .keyboardType(.numberPad)
-                        }
-                    }
-
-                    Section(header: Text("Control Buclă")) {
-                        HStack(spacing: 12) {
-                            Button(action: startLoop) {
-                                Label("Start", systemImage: "play.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.green)
-                            .disabled(isRunning || cleanedToken.isEmpty || cleanedChannelID.isEmpty)
-
-                            Button(action: stopLoop) {
-                                Label("Stop", systemImage: "stop.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.red)
-                            .disabled(!isRunning)
-                        }
-
-                        Text("Stare: \(isRunning ? "ACTIV" : "OPRIT") | Trimise: \(sentCount)")
-                            .font(.footnote)
-
-                        if let next = nextRunAt, isRunning {
-                            Text("Următoarea trimitere: \(next.formatted(date: .omitted, time: .standard))")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-
-                    Section(header: Text("Log")) {
-                        if logs.isEmpty {
-                            Text("Nicio acțiune încă.")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        } else {
-                            ForEach(Array(logs.prefix(20).enumerated()), id: \.offset) { _, line in
-                                Text(line)
-                                    .font(.system(.caption2, design: .monospaced))
-                            }
-                        }
-                    }
+                .onChange(of: Date()) { _ in
+                    updateParticles()
                 }
             }
-            .navigationTitle("DVD Discord Panel")
+            .allowsHitTesting(false)
+            .ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 10) {
+                    header3DCard
+                    keyCard
+
+                    if isKeyValid {
+                        discordConfigCard
+                        loopControlCard
+                        compactLogCard
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 24)
+            }
+        }
+        .onAppear {
+            initParticlesIfNeeded()
+            repairPermanentKeyIfNeeded()
+            if isRunning {
+                ensureTickerAlive()
+            }
         }
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
-                if !isKeyValid && isRunning {
-                    stopLoop()
-                    addLog("Cheia a expirat — bucla s-a oprit")
-                } else if isRunning {
+                repairPermanentKeyIfNeeded()
+                if isRunning {
+                    ensureTickerAlive()
                     Task { await checkAndSendIfDue() }
                 }
             }
         }
     }
 
+    private var header3DCard: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("DVD PANEL")
+                    .font(.system(size: 16, weight: .black, design: .rounded))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [neonPurple, neonRed],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+
+                Text(isKeyValid ? keyStatusLabel : "DISCORD SAFE LOOP • 3D")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(isKeyValid ? Color(red: 0.98, green: 0.52, blue: 0.68) : .white.opacity(0.65))
+            }
+
+            Spacer()
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(isRunning ? Color.green : Color.white.opacity(0.35))
+                    .frame(width: 6, height: 6)
+                Text(isRunning ? "RUNNING" : "STANDBY")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(isRunning ? .white : .white.opacity(0.7))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.07))
+            .clipShape(Capsule())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(glassCardBackground(primary: neonPurple, secondary: neonRed))
+        .rotation3DEffect(.degrees(Double(tilt3D.height) * 0.20), axis: (x: 1, y: 0, z: 0))
+        .rotation3DEffect(.degrees(Double(-tilt3D.width) * 0.20), axis: (x: 0, y: 1, z: 0))
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    withAnimation(.interactiveSpring()) {
+                        tilt3D = CGSize(
+                            width: max(-20, min(20, value.translation.width)),
+                            height: max(-20, min(20, value.translation.height))
+                        )
+                    }
+                }
+                .onEnded { _ in
+                    withAnimation(.spring()) {
+                        tilt3D = .zero
+                    }
+                }
+        )
+    }
+
+    private var keyCard: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("LICENSE KEY")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.60))
+
+            HStack(spacing: 8) {
+                TextField("gipsiboss sau key 3 zile", text: $keyInput)
+                    .font(.system(size: 12, design: .monospaced))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.45))
+                    .cornerRadius(8)
+
+                Button("Activate") {
+                    activateKey()
+                }
+                .font(.system(size: 11, weight: .bold))
+                .buttonStyle(.borderedProminent)
+                .tint(neonPurple)
+
+                if !activeKey.isEmpty {
+                    Button("Lock") {
+                        lockPanel()
+                    }
+                    .font(.system(size: 11, weight: .bold))
+                    .buttonStyle(.bordered)
+                    .tint(neonRed)
+                }
+            }
+
+            if !keyError.isEmpty {
+                Text(keyError)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(neonRed)
+            }
+        }
+        .padding(11)
+        .background(glassCardBackground(primary: neonPurple, secondary: neonRed))
+    }
+
+    private var discordConfigCard: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("DISCORD TARGET & TIMING")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.60))
+
+            SecureField("Bot Token", text: $botToken)
+                .font(.system(size: 12, design: .monospaced))
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.black.opacity(0.45))
+                .cornerRadius(8)
+
+            HStack(spacing: 8) {
+                TextField("Channel ID", text: $channelID)
+                    .font(.system(size: 12, design: .monospaced))
+                    .keyboardType(.numberPad)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.45))
+                    .cornerRadius(8)
+
+                TextField("Delay", text: $delayInput)
+                    .font(.system(size: 12, design: .monospaced))
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .frame(width: 76)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.45))
+                    .cornerRadius(8)
+            }
+
+            TextField("Message content", text: $messageText)
+                .font(.system(size: 12))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.black.opacity(0.45))
+                .cornerRadius(8)
+
+            HStack(spacing: 6) {
+                presetButton("Safe 2s", value: "2s")
+                presetButton("10s", value: "10s")
+                presetButton("10m", value: "10m")
+                presetButton("2h", value: "2h")
+            }
+        }
+        .padding(11)
+        .background(glassCardBackground(primary: neonRed, secondary: neonPurple))
+    }
+
+    private var loopControlCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button(action: startLoop) {
+                    Label("START", systemImage: "play.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(neonPurple)
+                .disabled(isRunning || cleanedToken.isEmpty || cleanedChannelID.isEmpty)
+
+                Button(action: stopLoop) {
+                    Label("STOP", systemImage: "stop.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(neonRed)
+                .disabled(!isRunning)
+            }
+
+            HStack {
+                Text("Sent: \(sentCount)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.90))
+                Spacer()
+                if let next = nextRunAt, isRunning {
+                    Text("Next: \(next.formatted(date: .omitted, time: .standard))")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.65))
+                } else {
+                    Text("Anti-429 active")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.55))
+                }
+            }
+        }
+        .padding(11)
+        .background(glassCardBackground(primary: neonPurple, secondary: neonRed))
+    }
+
+    private var compactLogCard: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("ACTIVITY LOG")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.60))
+
+            if logs.isEmpty {
+                Text("No events yet.")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.45))
+            } else {
+                ForEach(Array(logs.prefix(6).enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(11)
+        .background(glassCardBackground(primary: neonRed, secondary: neonPurple))
+    }
+
+    private func presetButton(_ title: String, value: String) -> some View {
+        Button(title) {
+            delayInput = value
+            syncNextRun()
+        }
+        .font(.system(size: 10, weight: .bold, design: .monospaced))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.08))
+        .cornerRadius(7)
+    }
+
+    private func glassCardBackground(primary: Color, secondary: Color) -> some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(Color.black.opacity(0.52))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [primary.opacity(0.75), secondary.opacity(0.75)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: primary.opacity(0.20), radius: 8)
+    }
+
+    private func initParticlesIfNeeded() {
+        guard particles.isEmpty else { return }
+        particles = (0..<42).map { i in
+            GlowParticle(
+                xRatio: CGFloat.random(in: 0...1),
+                yRatio: CGFloat.random(in: 0...1),
+                speed: CGFloat.random(in: 0.0015...0.0055),
+                size: CGFloat.random(in: 2.0...4.8),
+                opacity: Double.random(in: 0.25...0.75),
+                rotation: Double.random(in: 0...360),
+                isRedAccent: i % 2 == 0
+            )
+        }
+    }
+
+    private func updateParticles() {
+        for idx in particles.indices {
+            particles[idx].yRatio += particles[idx].speed
+            particles[idx].xRatio += CGFloat(tilt3D.width) * 0.00004
+            particles[idx].rotation += 1.2
+            if particles[idx].xRatio < 0 { particles[idx].xRatio += 1 }
+            if particles[idx].xRatio > 1 { particles[idx].xRatio -= 1 }
+            if particles[idx].yRatio > 1.05 {
+                particles[idx].yRatio = -0.04
+                particles[idx].xRatio = CGFloat.random(in: 0...1)
+            }
+        }
+    }
+
+    private func repairPermanentKeyIfNeeded() {
+        if normalizedActiveKey == permanentKey && keyExpiresAt != 0 {
+            keyExpiresAt = 0
+        }
+    }
+
     private func activateKey() {
         let cleaned = keyInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !cleaned.isEmpty else {
-            keyError = "Introdu o cheie validă."
+            keyError = "Introdu un key."
             return
         }
 
@@ -179,15 +439,15 @@ struct ContentView: View {
         if cleaned == permanentKey {
             activeKey = permanentKey
             keyExpiresAt = 0
-            addLog("Cheia permanentă gipsiboss activată")
+            addLog("Permanent key gipsiboss active")
         } else {
             let now = Date().timeIntervalSince1970
-            if cleaned == activeKey.lowercased() && now < keyExpiresAt {
-                addLog("Cheia de 3 zile este deja activă")
+            if cleaned == normalizedActiveKey && now < keyExpiresAt {
+                addLog("3-day key already active")
             } else {
                 activeKey = cleaned
                 keyExpiresAt = now + threeDaysSeconds
-                addLog("Cheia '\(cleaned)' activată pentru 3 zile")
+                addLog("Key '\(cleaned)' activated (3d)")
             }
         }
     }
@@ -218,17 +478,7 @@ struct ContentView: View {
         if s.hasSuffix("h"), let v = Double(s.dropLast()) { return max(0.0, v * 3600) }
         if s.hasSuffix("m"), let v = Double(s.dropLast()) { return max(0.0, v * 60) }
         if s.hasSuffix("s"), let v = Double(s.dropLast()) { return max(0.0, v) }
-        return max(0.0, Double(s) ?? 60.0)
-    }
-
-    private func maxSendsPerMinute() -> Int {
-        max(1, Int(maxPerMinuteInput.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 30)
-    }
-
-    private func canSendNow() -> Bool {
-        let now = Date()
-        sendTimestamps.removeAll { now.timeIntervalSince($0) >= 60.0 }
-        return sendTimestamps.count < maxSendsPerMinute()
+        return max(0.0, Double(s) ?? 0.0)
     }
 
     private func addLog(_ text: String) {
@@ -243,11 +493,11 @@ struct ContentView: View {
 
     private func scheduleLocalReminder(at date: Date) {
         let interval = date.timeIntervalSinceNow
-        guard interval >= 1 else { return }
+        guard interval >= 2 else { return }
 
         let content = UNMutableNotificationContent()
-        content.title = "DVD Discord Panel"
-        content.body = "A ajuns timpul pentru următorul mesaj pe Discord."
+        content.title = "DVD Panel"
+        content.body = "Următorul mesaj Discord este programat."
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
@@ -264,20 +514,27 @@ struct ContentView: View {
         scheduleLocalReminder(at: target)
     }
 
+    private func ensureTickerAlive() {
+        guard isRunning else { return }
+        if let existing = tickerTask, !existing.isCancelled {
+            return
+        }
+        tickerTask = Task {
+            while !Task.isCancelled && isRunning {
+                await checkAndSendIfDue()
+                let sleepNs: UInt64 = 50_000_000
+                try? await Task.sleep(nanoseconds: sleepNs)
+            }
+        }
+    }
+
     private func startLoop() {
-        guard !isRunning, isKeyValid else { return }
+        guard !isRunning else { return }
         requestNotificationPermissionIfNeeded()
         isRunning = true
         nextRunAt = Date()
-        addLog("Buclă pornită")
-
-        tickerTask = Task {
-            await checkAndSendIfDue()
-            while !Task.isCancelled && isRunning {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                await checkAndSendIfDue()
-            }
-        }
+        addLog("Loop started (safe anti-429)")
+        ensureTickerAlive()
     }
 
     private func stopLoop() {
@@ -286,64 +543,86 @@ struct ContentView: View {
         isRunning = false
         nextRunAt = nil
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["dvd_discord_tick"])
-        addLog("Buclă oprită")
+        addLog("Loop stopped")
     }
 
     private func checkAndSendIfDue() async {
-        guard isRunning, isKeyValid, let target = nextRunAt else {
-            if isRunning && !isKeyValid { stopLoop() }
-            return
-        }
+        guard isRunning, let target = nextRunAt else { return }
         guard Date() >= target else { return }
 
-        guard canSendNow() else {
-            addLog("Limită / min atinsă, aștept fereastra de 60s")
-            return
-        }
+        let userDelay = parseSeconds(delayInput)
+        let outcome = await sendDiscordMessage(token: cleanedToken, channelID: cleanedChannelID, text: messageText)
 
-        sendTimestamps.append(Date())
-        let status = await sendDiscordMessage(token: cleanedToken, channelID: cleanedChannelID, text: messageText)
-        if status == .ok {
+        switch outcome {
+        case .ok(let bucketWait):
             sentCount += 1
-            addLog("Trimis pe Discord (#\(sentCount))")
-        } else if status == .rateLimited {
-            addLog("Rate limit Discord (429)")
-        } else {
-            addLog("Eroare trimitere (verifică token / channel ID)")
+            let safeWait = max(userDelay, bucketWait)
+            let next = Date().addingTimeInterval(safeWait)
+            nextRunAt = next
+            scheduleLocalReminder(at: next)
+            addLog("Sent #\(sentCount) • next \(String(format: "%.1f", safeWait))s")
+
+        case .rateLimited(let retryAfter):
+            let safeWait = max(userDelay, retryAfter + 0.15)
+            let next = Date().addingTimeInterval(safeWait)
+            nextRunAt = next
+            scheduleLocalReminder(at: next)
+            addLog("429 cooldown • wait \(String(format: "%.2f", safeWait))s")
+
+        case .failed(let code):
+            let safeWait = max(userDelay, 2.0)
+            let next = Date().addingTimeInterval(safeWait)
+            nextRunAt = next
+            if let c = code {
+                addLog("HTTP \(c) • retry \(String(format: "%.1f", safeWait))s")
+            } else {
+                addLog("Net error • retry \(String(format: "%.1f", safeWait))s")
+            }
         }
-
-        let wait = parseSeconds(delayInput)
-        let next = Date().addingTimeInterval(wait)
-        nextRunAt = next
-        scheduleLocalReminder(at: next)
     }
 
-    private enum SendResult {
-        case ok
-        case rateLimited
-        case failed
+    private enum SendOutcome {
+        case ok(bucketWait: Double)
+        case rateLimited(retryAfter: Double)
+        case failed(code: Int?)
     }
 
-    private func sendDiscordMessage(token: String, channelID: String, text: String) async -> SendResult {
+    private func sendDiscordMessage(token: String, channelID: String, text: String) async -> SendOutcome {
         guard let url = URL(string: "https://discord.com/api/v10/channels/\(channelID)/messages") else {
-            return .failed
+            return .failed(code: nil)
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 10
 
         let payload: [String: Any] = ["content": text]
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
         do {
-            let (_, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse else { return .failed }
-            if (200...299).contains(http.statusCode) { return .ok }
-            if http.statusCode == 429 { return .rateLimited }
-            return .failed
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return .failed(code: nil) }
+
+            if (200...299).contains(http.statusCode) {
+                let remaining = Int(http.value(forHTTPHeaderField: "X-RateLimit-Remaining") ?? "1") ?? 1
+                let resetAfter = Double(http.value(forHTTPHeaderField: "X-RateLimit-Reset-After") ?? "0") ?? 0
+                let bucketWait = (remaining == 0) ? (resetAfter + 0.10) : 0.0
+                return .ok(bucketWait: bucketWait)
+            }
+
+            if http.statusCode == 429 {
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let retryAfter = json["retry_after"] as? Double {
+                    return .rateLimited(retryAfter: retryAfter)
+                }
+                let headerRetry = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "2.0") ?? 2.0
+                return .rateLimited(retryAfter: headerRetry)
+            }
+
+            return .failed(code: http.statusCode)
         } catch {
-            return .failed
+            return .failed(code: nil)
         }
     }
 }
