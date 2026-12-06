@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UserNotifications
 
 private struct GlowParticle: Identifiable {
@@ -21,19 +22,22 @@ struct ContentView: View {
     @AppStorage("dc_key_expires_at") private var keyExpiresAt: Double = 0
 
     // Setări Discord & Buclă
-    @AppStorage("dc_bot_token") private var botToken = ""
+    @AppStorage("dc_user_token") private var userToken = ""
+    @AppStorage("dc_is_bot_token") private var isBotToken = false
     @AppStorage("dc_channel_id") private var channelID = ""
-    @AppStorage("dc_message") private var messageText = "Status update"
+    @AppStorage("dc_messages_list") private var messagesList = "Mesaj 1\nMesaj 2\nMesaj 3"
     @AppStorage("dc_delay") private var delayInput = "2s"
 
     @State private var keyError = ""
     @State private var isRunning = false
     @State private var sentCount = 0
+    @State private var messageIndex = 0
     @State private var nextRunAt: Date? = nil
     @State private var logs: [String] = []
     @State private var tickerTask: Task<Void, Never>? = nil
+    @State private var bgTaskID: UIBackgroundTaskIdentifier = .invalid
 
-    // Efecte 3D și particule neon discrete
+    // Efecte 3D și particule neon
     @State private var particles: [GlowParticle] = []
     @State private var tilt3D: CGSize = .zero
 
@@ -63,6 +67,14 @@ struct ContentView: View {
         return "3 ZILE (\(normalizedActiveKey)) • \(hours)h \(mins)m"
     }
 
+    private var parsedMessages: [String] {
+        let lines = messagesList
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return lines.isEmpty ? ["Salut"] : lines
+    }
+
     var body: some View {
         ZStack {
             LinearGradient(
@@ -76,40 +88,42 @@ struct ContentView: View {
             )
             .ignoresSafeArea()
 
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
-                Canvas { context, size in
-                    for p in particles {
-                        let px = p.xRatio * size.width
-                        let py = p.yRatio * size.height
-                        let baseColor = p.isRedAccent ? neonRed : neonPurple
+            if scenePhase == .active {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+                    Canvas { context, size in
+                        for p in particles {
+                            let px = p.xRatio * size.width
+                            let py = p.yRatio * size.height
+                            let baseColor = p.isRedAccent ? neonRed : neonPurple
 
-                        var haloCtx = context
-                        haloCtx.opacity = min(0.75, p.opacity * 0.28)
-                        let haloRect = CGRect(
-                            x: px - p.size * 1.2,
-                            y: py - p.size * 1.2,
-                            width: p.size * 2.4,
-                            height: p.size * 2.4
-                        )
-                        haloCtx.fill(Path(ellipseIn: haloRect), with: .color(baseColor))
+                            var haloCtx = context
+                            haloCtx.opacity = min(0.75, p.opacity * 0.28)
+                            let haloRect = CGRect(
+                                x: px - p.size * 1.2,
+                                y: py - p.size * 1.2,
+                                width: p.size * 2.4,
+                                height: p.size * 2.4
+                            )
+                            haloCtx.fill(Path(ellipseIn: haloRect), with: .color(baseColor))
 
-                        var coreCtx = context
-                        coreCtx.opacity = p.opacity * 0.85
-                        coreCtx.translateBy(x: px, y: py)
-                        coreCtx.rotate(by: .degrees(p.rotation))
-                        let rect = CGRect(x: -p.size / 2, y: -p.size / 2, width: p.size, height: p.size)
-                        coreCtx.fill(
-                            Path(roundedRect: rect, cornerRadius: p.size * 0.25),
-                            with: .color(p.isRedAccent ? Color(red: 1.0, green: 0.58, blue: 0.68) : Color(red: 0.88, green: 0.66, blue: 1.0))
-                        )
+                            var coreCtx = context
+                            coreCtx.opacity = p.opacity * 0.85
+                            coreCtx.translateBy(x: px, y: py)
+                            coreCtx.rotate(by: .degrees(p.rotation))
+                            let rect = CGRect(x: -p.size / 2, y: -p.size / 2, width: p.size, height: p.size)
+                            coreCtx.fill(
+                                Path(roundedRect: rect, cornerRadius: p.size * 0.25),
+                                with: .color(p.isRedAccent ? Color(red: 1.0, green: 0.58, blue: 0.68) : Color(red: 0.88, green: 0.66, blue: 1.0))
+                            )
+                        }
+                    }
+                    .onChange(of: Date()) { _ in
+                        updateParticles()
                     }
                 }
-                .onChange(of: Date()) { _ in
-                    updateParticles()
-                }
+                .allowsHitTesting(false)
+                .ignoresSafeArea()
             }
-            .allowsHitTesting(false)
-            .ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 10) {
@@ -136,10 +150,20 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
+                endBackgroundTaskIfNeeded()
                 repairPermanentKeyIfNeeded()
                 if isRunning {
                     ensureTickerAlive()
-                    Task { await checkAndSendIfDue() }
+                    Task { @MainActor in
+                        await checkAndSendIfDue()
+                    }
+                }
+            } else if newPhase == .background {
+                if isRunning {
+                    beginBackgroundGraceTask()
+                    if let next = nextRunAt {
+                        scheduleLocalReminder(at: next)
+                    }
                 }
             }
         }
@@ -158,7 +182,7 @@ struct ContentView: View {
                         )
                     )
 
-                Text(isKeyValid ? keyStatusLabel : "DISCORD SAFE LOOP • 3D")
+                Text(isKeyValid ? keyStatusLabel : "DISCORD LOOP • 3D")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundColor(isKeyValid ? Color(red: 0.98, green: 0.52, blue: 0.68) : .white.opacity(0.65))
             }
@@ -246,11 +270,11 @@ struct ContentView: View {
 
     private var discordConfigCard: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("DISCORD TARGET & TIMING")
+            Text("DISCORD TOKEN & TEXTE")
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundColor(.white.opacity(0.60))
 
-            SecureField("Bot Token", text: $botToken)
+            SecureField("Lipește Discord Token aici", text: $userToken)
                 .font(.system(size: 12, design: .monospaced))
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
@@ -258,6 +282,10 @@ struct ContentView: View {
                 .padding(.vertical, 7)
                 .background(Color.black.opacity(0.45))
                 .cornerRadius(8)
+
+            Toggle("Este Bot Token (altfel cont)", isOn: $isBotToken)
+                .font(.system(size: 11, design: .monospaced))
+                .tint(neonPurple)
 
             HStack(spacing: 8) {
                 TextField("Channel ID", text: $channelID)
@@ -279,15 +307,21 @@ struct ContentView: View {
                     .cornerRadius(8)
             }
 
-            TextField("Message content", text: $messageText)
-                .font(.system(size: 12))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color.black.opacity(0.45))
-                .cornerRadius(8)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Texte (câte un mesaj pe linie):")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.55))
+                TextEditor(text: $messagesList)
+                    .font(.system(size: 12, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 68)
+                    .padding(6)
+                    .background(Color.black.opacity(0.45))
+                    .cornerRadius(8)
+            }
 
             HStack(spacing: 6) {
-                presetButton("Safe 2s", value: "2s")
+                presetButton("2s", value: "2s")
                 presetButton("10s", value: "10s")
                 presetButton("10m", value: "10m")
                 presetButton("2h", value: "2h")
@@ -322,7 +356,7 @@ struct ContentView: View {
             }
 
             HStack {
-                Text("Sent: \(sentCount)")
+                Text("Sent: \(sentCount) • \(parsedMessages.count) texte")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundColor(.white.opacity(0.90))
                 Spacer()
@@ -460,11 +494,15 @@ struct ContentView: View {
     }
 
     private var cleanedToken: String {
-        var t = botToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.lowercased().hasPrefix("bot ") {
-            t = String(t.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+        userToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var authorizationHeaderValue: String {
+        let raw = cleanedToken
+        if raw.lowercased().hasPrefix("bot ") {
+            return raw
         }
-        return t
+        return isBotToken ? "Bot \(raw)" : raw
     }
 
     private var cleanedChannelID: String {
@@ -485,6 +523,9 @@ struct ContentView: View {
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss"
         logs.insert("[\(df.string(from: Date()))] \(text)", at: 0)
+        if logs.count > 50 {
+            logs.removeLast(logs.count - 50)
+        }
     }
 
     private func requestNotificationPermissionIfNeeded() {
@@ -502,8 +543,23 @@ struct ContentView: View {
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
         let req = UNNotificationRequest(identifier: "dvd_discord_tick", content: content, trigger: trigger)
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["dvd_discord_tick"])
-        UNUserNotificationCenter.current().add(req)
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["dvd_discord_tick"])
+        center.add(req)
+    }
+
+    private func beginBackgroundGraceTask() {
+        endBackgroundTaskIfNeeded()
+        bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "DVD_Discord_Grace") {
+            endBackgroundTaskIfNeeded()
+        }
+    }
+
+    private func endBackgroundTaskIfNeeded() {
+        if bgTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTaskID)
+            bgTaskID = .invalid
+        }
     }
 
     private func syncNextRun() {
@@ -519,11 +575,10 @@ struct ContentView: View {
         if let existing = tickerTask, !existing.isCancelled {
             return
         }
-        tickerTask = Task {
+        tickerTask = Task { @MainActor in
             while !Task.isCancelled && isRunning {
                 await checkAndSendIfDue()
-                let sleepNs: UInt64 = 50_000_000
-                try? await Task.sleep(nanoseconds: sleepNs)
+                try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
     }
@@ -533,7 +588,7 @@ struct ContentView: View {
         requestNotificationPermissionIfNeeded()
         isRunning = true
         nextRunAt = Date()
-        addLog("Loop started (safe anti-429)")
+        addLog("Loop started")
         ensureTickerAlive()
     }
 
@@ -542,16 +597,23 @@ struct ContentView: View {
         tickerTask = nil
         isRunning = false
         nextRunAt = nil
+        endBackgroundTaskIfNeeded()
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["dvd_discord_tick"])
         addLog("Loop stopped")
     }
 
+    @MainActor
     private func checkAndSendIfDue() async {
         guard isRunning, let target = nextRunAt else { return }
         guard Date() >= target else { return }
 
+        let list = parsedMessages
+        let idx = messageIndex % list.count
+        let currentText = list[idx]
+        messageIndex = (idx + 1) % list.count
+
         let userDelay = parseSeconds(delayInput)
-        let outcome = await sendDiscordMessage(token: cleanedToken, channelID: cleanedChannelID, text: messageText)
+        let outcome = await sendDiscordMessage(authValue: authorizationHeaderValue, channelID: cleanedChannelID, text: currentText)
 
         switch outcome {
         case .ok(let bucketWait):
@@ -560,7 +622,7 @@ struct ContentView: View {
             let next = Date().addingTimeInterval(safeWait)
             nextRunAt = next
             scheduleLocalReminder(at: next)
-            addLog("Sent #\(sentCount) • next \(String(format: "%.1f", safeWait))s")
+            addLog("Sent #\(sentCount) [\(idx + 1)/\(list.count)] • \(String(format: "%.1f", safeWait))s")
 
         case .rateLimited(let retryAfter):
             let safeWait = max(userDelay, retryAfter + 0.15)
@@ -587,13 +649,13 @@ struct ContentView: View {
         case failed(code: Int?)
     }
 
-    private func sendDiscordMessage(token: String, channelID: String, text: String) async -> SendOutcome {
+    private func sendDiscordMessage(authValue: String, channelID: String, text: String) async -> SendOutcome {
         guard let url = URL(string: "https://discord.com/api/v10/channels/\(channelID)/messages") else {
             return .failed(code: nil)
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue(authValue, forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 10
 
