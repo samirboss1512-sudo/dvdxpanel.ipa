@@ -4,12 +4,19 @@ import UserNotifications
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
+    // Autentificare & Key
+    @AppStorage("dc_key_input") private var keyInput = ""
+    @AppStorage("dc_active_key") private var activeKey = ""
+    @AppStorage("dc_key_expires_at") private var keyExpiresAt: Double = 0
+
+    // Setări Discord & Buclă
     @AppStorage("dc_bot_token") private var botToken = ""
     @AppStorage("dc_channel_id") private var channelID = ""
     @AppStorage("dc_message") private var messageText = "Status update"
     @AppStorage("dc_delay") private var delayInput = "2h"
     @AppStorage("dc_max_per_min") private var maxPerMinuteInput = "30"
 
+    @State private var keyError = ""
     @State private var isRunning = false
     @State private var sentCount = 0
     @State private var nextRunAt: Date? = nil
@@ -17,78 +24,132 @@ struct ContentView: View {
     @State private var logs: [String] = []
     @State private var tickerTask: Task<Void, Never>? = nil
 
+    private let permanentKey = "gipsiboss"
+    private let threeDaysSeconds: Double = 3 * 24 * 60 * 60
+
+    private var isKeyValid: Bool {
+        let current = activeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if current.isEmpty { return false }
+        if current == permanentKey { return true }
+        return Date().timeIntervalSince1970 < keyExpiresAt
+    }
+
+    private var keyStatusLabel: String {
+        let current = activeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if current.isEmpty { return "Fără cheie activă" }
+        if current == permanentKey { return "Cheie permanentă: gipsiboss" }
+        let remaining = keyExpiresAt - Date().timeIntervalSince1970
+        if remaining <= 0 { return "Cheia de 3 zile a expirat" }
+        let hours = Int(remaining / 3600)
+        let mins = Int((remaining.truncatingRemainder(dividingBy: 3600)) / 60)
+        return "Cheie 3 zile (\(current)) — expiră în \(hours)h \(mins)m"
+    }
+
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("Discord Token & Canal")) {
-                    SecureField("Lipește Bot Token aici", text: $botToken)
+                Section(header: Text("Acces Key")) {
+                    TextField("Introdu key (ex: gipsiboss sau key 3 zile)", text: $keyInput)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
 
-                    TextField("Lipește Channel ID aici", text: $channelID)
-                        .keyboardType(.numberPad)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
+                    HStack(spacing: 10) {
+                        Button("Activează Key") {
+                            activateKey()
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        if !activeKey.isEmpty {
+                            Button("Deconectează") {
+                                lockPanel()
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.red)
+                        }
+                    }
+
+                    Text(keyStatusLabel)
+                        .font(.caption)
+                        .foregroundColor(isKeyValid ? .green : .secondary)
+
+                    if !keyError.isEmpty {
+                        Text(keyError)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    }
                 }
 
-                Section(header: Text("Mesaj & Delay")) {
-                    TextField("Lipește mesajul aici", text: $messageText)
-
-                    HStack {
-                        TextField("Delay (ex: 30s, 10m, 2h)", text: $delayInput)
+                if isKeyValid {
+                    Section(header: Text("Discord Token & Canal")) {
+                        SecureField("Lipește Bot Token aici", text: $botToken)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
-                        Button("30s") { delayInput = "30s"; syncNextRun() }
-                        Button("10m") { delayInput = "10m"; syncNextRun() }
-                        Button("2h") { delayInput = "2h"; syncNextRun() }
-                    }
-                    .buttonStyle(.bordered)
 
-                    HStack {
-                        Text("Limită / min:")
-                        TextField("30", text: $maxPerMinuteInput)
+                        TextField("Lipește Channel ID aici", text: $channelID)
                             .keyboardType(.numberPad)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
                     }
-                }
 
-                Section(header: Text("Control Buclă")) {
-                    HStack(spacing: 12) {
-                        Button(action: startLoop) {
-                            Label("Start", systemImage: "play.fill")
-                                .frame(maxWidth: .infinity)
+                    Section(header: Text("Mesaj & Delay")) {
+                        TextField("Lipește mesajul aici", text: $messageText)
+
+                        HStack {
+                            TextField("Delay (ex: 30s, 10m, 2h)", text: $delayInput)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                            Button("30s") { delayInput = "30s"; syncNextRun() }
+                            Button("10m") { delayInput = "10m"; syncNextRun() }
+                            Button("2h") { delayInput = "2h"; syncNextRun() }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                        .disabled(isRunning || cleanedToken.isEmpty || cleanedChannelID.isEmpty)
+                        .buttonStyle(.bordered)
 
-                        Button(action: stopLoop) {
-                            Label("Stop", systemImage: "stop.fill")
-                                .frame(maxWidth: .infinity)
+                        HStack {
+                            Text("Limită / min:")
+                            TextField("30", text: $maxPerMinuteInput)
+                                .keyboardType(.numberPad)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .disabled(!isRunning)
                     }
 
-                    Text("Stare: \(isRunning ? "ACTIV" : "OPRIT") | Trimise: \(sentCount)")
-                        .font(.footnote)
+                    Section(header: Text("Control Buclă")) {
+                        HStack(spacing: 12) {
+                            Button(action: startLoop) {
+                                Label("Start", systemImage: "play.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
+                            .disabled(isRunning || cleanedToken.isEmpty || cleanedChannelID.isEmpty)
 
-                    if let next = nextRunAt, isRunning {
-                        Text("Următoarea trimitere: \(next.formatted(date: .omitted, time: .standard))")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                            Button(action: stopLoop) {
+                                Label("Stop", systemImage: "stop.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                            .disabled(!isRunning)
+                        }
+
+                        Text("Stare: \(isRunning ? "ACTIV" : "OPRIT") | Trimise: \(sentCount)")
+                            .font(.footnote)
+
+                        if let next = nextRunAt, isRunning {
+                            Text("Următoarea trimitere: \(next.formatted(date: .omitted, time: .standard))")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     }
-                }
 
-                Section(header: Text("Log")) {
-                    if logs.isEmpty {
-                        Text("Nicio acțiune încă.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    } else {
-                        ForEach(Array(logs.prefix(20).enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(.system(.caption2, design: .monospaced))
+                    Section(header: Text("Log")) {
+                        if logs.isEmpty {
+                            Text("Nicio acțiune încă.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        } else {
+                            ForEach(Array(logs.prefix(20).enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.system(.caption2, design: .monospaced))
+                            }
                         }
                     }
                 }
@@ -96,10 +157,46 @@ struct ContentView: View {
             .navigationTitle("DVD Discord Panel")
         }
         .onChange(of: scenePhase) { newPhase in
-            if newPhase == .active && isRunning {
-                Task { await checkAndSendIfDue() }
+            if newPhase == .active {
+                if !isKeyValid && isRunning {
+                    stopLoop()
+                    addLog("Cheia a expirat — bucla s-a oprit")
+                } else if isRunning {
+                    Task { await checkAndSendIfDue() }
+                }
             }
         }
+    }
+
+    private func activateKey() {
+        let cleaned = keyInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cleaned.isEmpty else {
+            keyError = "Introdu o cheie validă."
+            return
+        }
+
+        keyError = ""
+        if cleaned == permanentKey {
+            activeKey = permanentKey
+            keyExpiresAt = 0
+            addLog("Cheia permanentă gipsiboss activată")
+        } else {
+            let now = Date().timeIntervalSince1970
+            if cleaned == activeKey.lowercased() && now < keyExpiresAt {
+                addLog("Cheia de 3 zile este deja activă")
+            } else {
+                activeKey = cleaned
+                keyExpiresAt = now + threeDaysSeconds
+                addLog("Cheia '\(cleaned)' activată pentru 3 zile")
+            }
+        }
+    }
+
+    private func lockPanel() {
+        stopLoop()
+        activeKey = ""
+        keyExpiresAt = 0
+        keyError = ""
     }
 
     private var cleanedToken: String {
@@ -168,7 +265,7 @@ struct ContentView: View {
     }
 
     private func startLoop() {
-        guard !isRunning else { return }
+        guard !isRunning, isKeyValid else { return }
         requestNotificationPermissionIfNeeded()
         isRunning = true
         nextRunAt = Date()
@@ -193,7 +290,10 @@ struct ContentView: View {
     }
 
     private func checkAndSendIfDue() async {
-        guard isRunning, let target = nextRunAt else { return }
+        guard isRunning, isKeyValid, let target = nextRunAt else {
+            if isRunning && !isKeyValid { stopLoop() }
+            return
+        }
         guard Date() >= target else { return }
 
         guard canSendNow() else {
