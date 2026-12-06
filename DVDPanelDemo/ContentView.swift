@@ -26,10 +26,11 @@ struct ContentView: View {
     @AppStorage("dc_is_bot_token") private var isBotToken = false
     @AppStorage("dc_channel_id") private var channelID = ""
     @AppStorage("dc_messages_list") private var messagesList = "Mesaj 1\nMesaj 2\nMesaj 3"
-    @AppStorage("dc_delay") private var delayInput = "2s"
+    @AppStorage("dc_delay") private var delayInput = "0.5s"
 
     @State private var keyError = ""
     @State private var isRunning = false
+    @State private var isSendingNow = false
     @State private var sentCount = 0
     @State private var messageIndex = 0
     @State private var nextRunAt: Date? = nil
@@ -73,6 +74,10 @@ struct ContentView: View {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         return lines.isEmpty ? ["Salut"] : lines
+    }
+
+    private var canRunWithTokenOnly: Bool {
+        !cleanedToken.isEmpty
     }
 
     var body: some View {
@@ -140,6 +145,9 @@ struct ContentView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 24)
             }
+            .onTapGesture {
+                dismissKeyboard()
+            }
         }
         .onAppear {
             initParticlesIfNeeded()
@@ -182,7 +190,7 @@ struct ContentView: View {
                         )
                     )
 
-                Text(isKeyValid ? keyStatusLabel : "DISCORD LOOP • 3D")
+                Text(isKeyValid ? keyStatusLabel : "TOKEN AUTO-CHANNEL • 3D")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundColor(isKeyValid ? Color(red: 0.98, green: 0.52, blue: 0.68) : .white.opacity(0.65))
             }
@@ -270,11 +278,11 @@ struct ContentView: View {
 
     private var discordConfigCard: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("DISCORD TOKEN & TEXTE")
+            Text("TOKEN ONLY & TEXTE")
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundColor(.white.opacity(0.60))
 
-            SecureField("Lipește Discord Token aici", text: $userToken)
+            SecureField("Lipește doar Discord Token aici", text: $userToken)
                 .font(.system(size: 12, design: .monospaced))
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
@@ -288,7 +296,7 @@ struct ContentView: View {
                 .tint(neonPurple)
 
             HStack(spacing: 8) {
-                TextField("Channel ID", text: $channelID)
+                TextField("Channel ID (opțional)", text: $channelID)
                     .font(.system(size: 12, design: .monospaced))
                     .keyboardType(.numberPad)
                     .padding(.horizontal, 10)
@@ -321,9 +329,9 @@ struct ContentView: View {
             }
 
             HStack(spacing: 6) {
+                presetButton("0.5s", value: "0.5s")
                 presetButton("2s", value: "2s")
                 presetButton("10s", value: "10s")
-                presetButton("10m", value: "10m")
                 presetButton("2h", value: "2h")
             }
         }
@@ -342,7 +350,17 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(neonPurple)
-                .disabled(isRunning || cleanedToken.isEmpty || cleanedChannelID.isEmpty)
+                .disabled(isRunning || !canRunWithTokenOnly)
+
+                Button(action: sendOnceNow) {
+                    Label("TEST 1X", systemImage: "paperplane.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                }
+                .buttonStyle(.bordered)
+                .tint(neonPurple)
+                .disabled(!canRunWithTokenOnly || isSendingNow)
 
                 Button(action: stopLoop) {
                     Label("STOP", systemImage: "stop.fill")
@@ -365,7 +383,7 @@ struct ContentView: View {
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.white.opacity(0.65))
                 } else {
-                    Text("Anti-429 active")
+                    Text(canRunWithTokenOnly ? "Token Ready" : "Paste Token")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.white.opacity(0.55))
                 }
@@ -427,6 +445,10 @@ struct ContentView: View {
             .shadow(color: primary.opacity(0.20), radius: 8)
     }
 
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     private func initParticlesIfNeeded() {
         guard particles.isEmpty else { return }
         particles = (0..<42).map { i in
@@ -463,6 +485,7 @@ struct ContentView: View {
     }
 
     private func activateKey() {
+        dismissKeyboard()
         let cleaned = keyInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !cleaned.isEmpty else {
             keyError = "Introdu un key."
@@ -584,12 +607,16 @@ struct ContentView: View {
     }
 
     private func startLoop() {
-        guard !isRunning else { return }
+        guard !isRunning, canRunWithTokenOnly else { return }
+        dismissKeyboard()
         requestNotificationPermissionIfNeeded()
         isRunning = true
         nextRunAt = Date()
-        addLog("Loop started")
+        addLog("Loop started (token-only)")
         ensureTickerAlive()
+        Task { @MainActor in
+            await checkAndSendIfDue()
+        }
     }
 
     private func stopLoop() {
@@ -602,10 +629,119 @@ struct ContentView: View {
         addLog("Loop stopped")
     }
 
+    private func sendOnceNow() {
+        guard canRunWithTokenOnly, !isSendingNow else { return }
+        dismissKeyboard()
+        isSendingNow = true
+        Task { @MainActor in
+            defer { isSendingNow = false }
+            await performSingleSend(scheduleNext: false)
+        }
+    }
+
     @MainActor
     private func checkAndSendIfDue() async {
-        guard isRunning, let target = nextRunAt else { return }
+        guard isRunning, !isSendingNow, let target = nextRunAt else { return }
         guard Date() >= target else { return }
+
+        isSendingNow = true
+        defer { isSendingNow = false }
+        await performSingleSend(scheduleNext: true)
+    }
+
+    @MainActor
+    private func resolveTargetChannelID(authValue: String) async -> String? {
+        let manual = cleanedChannelID
+        if !manual.isEmpty {
+            return manual
+        }
+
+        if let dmChannel = await fetchFirstUserChannel(authValue: authValue) {
+            channelID = dmChannel
+            addLog("Auto-canal găsit: \(dmChannel)")
+            return dmChannel
+        }
+
+        if let guildChannel = await fetchFirstGuildTextChannel(authValue: authValue) {
+            channelID = guildChannel
+            addLog("Auto-canal server: \(guildChannel)")
+            return guildChannel
+        }
+
+        return nil
+    }
+
+    private func fetchFirstUserChannel(authValue: String) async -> String? {
+        guard let url = URL(string: "https://discord.com/api/v10/users/@me/channels") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue(authValue, forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 10
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                return nil
+            }
+            for item in arr {
+                if let id = item["id"] as? String, !id.isEmpty {
+                    return id
+                }
+            }
+        } catch {}
+        return nil
+    }
+
+    private func fetchFirstGuildTextChannel(authValue: String) async -> String? {
+        guard let guildsURL = URL(string: "https://discord.com/api/v10/users/@me/guilds") else { return nil }
+        var gReq = URLRequest(url: guildsURL)
+        gReq.httpMethod = "GET"
+        gReq.setValue(authValue, forHTTPHeaderField: "Authorization")
+        gReq.timeoutInterval = 10
+
+        do {
+            let (gData, gResp) = try await URLSession.shared.data(for: gReq)
+            guard let gHttp = gResp as? HTTPURLResponse, (200...299).contains(gHttp.statusCode),
+                  let guilds = try JSONSerialization.jsonObject(with: gData) as? [[String: Any]],
+                  let firstGuild = guilds.first,
+                  let guildID = firstGuild["id"] as? String else {
+                return nil
+            }
+
+            guard let chURL = URL(string: "https://discord.com/api/v10/guilds/\(guildID)/channels") else { return nil }
+            var cReq = URLRequest(url: chURL)
+            cReq.httpMethod = "GET"
+            cReq.setValue(authValue, forHTTPHeaderField: "Authorization")
+            cReq.timeoutInterval = 10
+
+            let (cData, cResp) = try await URLSession.shared.data(for: cReq)
+            guard let cHttp = cResp as? HTTPURLResponse, (200...299).contains(cHttp.statusCode),
+                  let channels = try JSONSerialization.jsonObject(with: cData) as? [[String: Any]] else {
+                return nil
+            }
+
+            for ch in channels {
+                let type = ch["type"] as? Int ?? -1
+                if (type == 0 || type == 5), let id = ch["id"] as? String, !id.isEmpty {
+                    return id
+                }
+            }
+        } catch {}
+        return nil
+    }
+
+    @MainActor
+    private func performSingleSend(scheduleNext: Bool) async {
+        let authVal = authorizationHeaderValue
+        guard let targetChannel = await resolveTargetChannelID(authValue: authVal) else {
+            let userDelay = parseSeconds(delayInput)
+            if scheduleNext && isRunning {
+                nextRunAt = Date().addingTimeInterval(max(userDelay, 3.0))
+            }
+            addLog("Fără canal găsit / token invalid")
+            return
+        }
 
         let list = parsedMessages
         let idx = messageIndex % list.count
@@ -613,28 +749,35 @@ struct ContentView: View {
         messageIndex = (idx + 1) % list.count
 
         let userDelay = parseSeconds(delayInput)
-        let outcome = await sendDiscordMessage(authValue: authorizationHeaderValue, channelID: cleanedChannelID, text: currentText)
+        let outcome = await sendDiscordMessage(authValue: authVal, channelID: targetChannel, text: currentText)
 
         switch outcome {
         case .ok(let bucketWait):
             sentCount += 1
             let safeWait = max(userDelay, bucketWait)
-            let next = Date().addingTimeInterval(safeWait)
-            nextRunAt = next
-            scheduleLocalReminder(at: next)
+            if scheduleNext && isRunning {
+                let next = Date().addingTimeInterval(safeWait)
+                nextRunAt = next
+                scheduleLocalReminder(at: next)
+            }
             addLog("Sent #\(sentCount) [\(idx + 1)/\(list.count)] • \(String(format: "%.1f", safeWait))s")
 
         case .rateLimited(let retryAfter):
             let safeWait = max(userDelay, retryAfter + 0.15)
-            let next = Date().addingTimeInterval(safeWait)
-            nextRunAt = next
-            scheduleLocalReminder(at: next)
+            if scheduleNext && isRunning {
+                let next = Date().addingTimeInterval(safeWait)
+                nextRunAt = next
+                scheduleLocalReminder(at: next)
+            }
             addLog("429 cooldown • wait \(String(format: "%.2f", safeWait))s")
 
         case .failed(let code):
             let safeWait = max(userDelay, 2.0)
-            let next = Date().addingTimeInterval(safeWait)
-            nextRunAt = next
+            if scheduleNext && isRunning {
+                let next = Date().addingTimeInterval(safeWait)
+                nextRunAt = next
+                scheduleLocalReminder(at: next)
+            }
             if let c = code {
                 addLog("HTTP \(c) • retry \(String(format: "%.1f", safeWait))s")
             } else {
