@@ -3,43 +3,39 @@ name: Build unsigned iOS IPA
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: macos-latest
-
     steps:
-      - name: Checkout repository
+      - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install iOS dependencies
-        run: |
-          ruby -e "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/master/install)"
-          brew install cocoapods
-          pod install --project-directory=DVDPanelDemo || true
-
-      - name: Build application
-        run: |
-          xcodebuild \
-            -project DVDPanelDemo.xcodeproj \
-            -scheme DVDPanelDemo \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+      - name: Build unsigned app
+        run: >-
+          xcodebuild
+          -project DVDPanelDemo.xcodeproj
+          -scheme DVDPanelDemo
+          -configuration Release
+          -sdk iphoneos
+          -derivedDataPath "$RUNNER_TEMP/DerivedData"
+          CODE_SIGNING_ALLOWED=NO
+          build
 
       - name: Package unsigned IPA
+        shell: bash
         run: |
-          APP_PATH=$(find "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos" -name "*.app" | head -n 1)
+          APP_PATH="$(find "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos" -maxdepth 1 -name 'DVDPanelDemo.app' -print -quit)"
+          test -n "$APP_PATH"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/"
-          cd "$RUNNER_TEMP/ipa"
-          zip -qr "$RUNNER_TEMP/unsigned.ipa" Payload
-          mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          cp "$RUNNER_TEMP/unsigned.ipa" "$GITHUB_WORKSPACE/artifacts/DVDPanelDemo-unsigned.ipa"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qr "$RUNNER_TEMP/DVDPanelDemo-unsigned.ipa" Payload)
 
-      - name: Upload IPA
+      - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: unsigned-ios-ipa
-          path: artifacts/DVDPanelDemo-unsigned.ipa
+          name: DVDPanelDemo-unsigned-ipa
+          path: ${{ runner.temp }}/DVDPanelDemo-unsigned.ipa
+          if-no-files-found: error
