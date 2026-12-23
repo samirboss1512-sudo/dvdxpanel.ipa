@@ -15,392 +15,164 @@ private struct QueuedIPA: Identifiable, Hashable {
 
 struct ContentView: View {
     @State private var showPicker = false
+    @State private var isBusy = false
     @State private var items: [QueuedIPA] = []
     @State private var selectedID: String?
-    @State private var searchText = ""
-    @State private var statusMessage = "Gata • Alege un .ipa din Fișiere"
-    @State private var toastColor: Color = .cyan
+    @State private var statusMessage = "Gata"
     @State private var shareURL: URL?
     @State private var showShare = false
 
     private let otaURL = URL(string: "https://samirboss1512-sudo.github.io/dvd-vault/")!
 
-    private var filteredItems: [QueuedIPA] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return items }
-        return items.filter { $0.name.lowercased().contains(q) }
-    }
-
     private var activeItem: QueuedIPA? {
-        items.first(where: { $0.id == selectedID }) ?? filteredItems.first
+        items.first(where: { $0.id == selectedID }) ?? items.first
     }
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.04, green: 0.05, blue: 0.09),
-                        Color(red: 0.09, green: 0.06, blue: 0.16),
-                        .black
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
+            List {
+                Section {
+                    HStack(spacing: 10) {
+                        Button("Importă IPA") { showPicker = true }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isBusy)
 
-                ScrollView {
-                    VStack(spacing: 14) {
-                        headerCard
-                        quickActionsBar
-                        statusBanner
-                        ipaListSection
+                        Link("OTA", destination: otaURL)
+                            .buttonStyle(.bordered)
+
+                        if let activeItem {
+                            Button("Share") {
+                                shareURL = activeItem.localURL
+                                showShare = true
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
+
+                    HStack(spacing: 8) {
+                        if isBusy { ProgressView().controlSize(.small) }
+                        Text(statusMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Pachete") {
+                    ForEach(items) { item in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(item.name).lineLimit(1)
+                                Text(item.sizeLabel).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if item.id == activeItem?.id {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { selectedID = item.id }
+                    }
+                    .onDelete(perform: deleteAt)
                 }
             }
-            .navigationTitle("DVD PANEL 2026")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .searchable(text: $searchText, prompt: "Caută .ipa în listă")
+            .navigationTitle("DVD Panel")
             .fileImporter(
                 isPresented: $showPicker,
-                allowedContentTypes: [.data, .item],
+                allowedContentTypes: [.data],
                 allowsMultipleSelection: true
             ) { result in
-                handleImport(result)
+                Task { await importFiles(result) }
             }
             .sheet(isPresented: $showShare) {
-                if let shareURL {
-                    ShareSheet(items: [shareURL])
-                }
+                if let shareURL { ShareSheet(items: [shareURL]) }
             }
-            .task {
-                loadExistingQueue()
-            }
+            .task { await reloadQueue() }
         }
         .preferredColorScheme(.dark)
     }
 
-    private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [.cyan, .purple],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 48, height: 48)
-                    Image(systemName: "bolt.shield.fill")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("DVD VAULT • STUDIO")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.cyan)
-                    Text("Fast IPA Manager")
-                        .font(.title3.weight(.black))
-                        .foregroundStyle(.white)
-                }
-
-                Spacer()
-
-                Text("\(items.count) IPA")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.white.opacity(0.1), in: Capsule())
-            }
-
-            if let active = activeItem {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(active.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text("Mărime: \(active.sizeLabel)")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.65))
-                    }
-                    Spacer()
-                    Button("Share") {
-                        shareURL = active.localURL
-                        showShare = true
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.cyan)
-                }
-                .padding(12)
-                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-        }
-        .padding(16)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(.white.opacity(0.14), lineWidth: 1)
-        )
-    }
-
-    private var quickActionsBar: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            Button {
-                showPicker = true
-            } label: {
-                Label("Importă IPA", systemImage: "plus.circle.fill")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.cyan)
-
-            Link(destination: otaURL) {
-                Label("Deschide OTA", systemImage: "safari.fill")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.purple)
-
-            Button {
-                triggerInstallCheck()
-            } label: {
-                Label("Verifică Install", systemImage: "checkmark.seal.fill")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(.bordered)
-            .tint(.mint)
-            .disabled(activeItem == nil)
-
-            Button(role: .destructive) {
-                clearQueue()
-            } label: {
-                Label("Curăță Lista", systemImage: "trash.fill")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(.bordered)
-            .disabled(items.isEmpty)
-        }
-    }
-
-    private var statusBanner: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(toastColor)
-                .frame(width: 9, height: 9)
-            Text(statusMessage)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.white.opacity(0.92))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    private var ipaListSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Pachete pregătite")
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.white)
-
-            if filteredItems.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "tray")
-                        .font(.title2)
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text("Niciun .ipa în coadă")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.75))
-                    Text("Apasă „Importă IPA” ca să copiezi fișierele rapid și în siguranță.")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.55))
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-                .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            } else {
-                ForEach(filteredItems) { item in
-                    let isSelected = item.id == activeItem?.id
-                    HStack(spacing: 12) {
-                        Image(systemName: "app.badge.checkmark")
-                            .font(.title3)
-                            .foregroundStyle(isSelected ? .cyan : .white.opacity(0.7))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Text(item.sizeLabel)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.6))
-                        }
-
-                        Spacer()
-
-                        Button {
-                            shareURL = item.localURL
-                            showShare = true
-                        } label: {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.borderless)
-                        .tint(.cyan)
-
-                        Button(role: .destructive) {
-                            deleteItem(item)
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(isSelected ? Color.cyan.opacity(0.14) : Color.white.opacity(0.05))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(isSelected ? Color.cyan.opacity(0.55) : .white.opacity(0.08), lineWidth: 1)
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            selectedID = item.id
-                            statusMessage = "Selectat: \(item.name)"
-                            toastColor = .cyan
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func queueDirectory() -> URL {
+    private static func queueDirectory() -> URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
         let dir = docs.appendingPathComponent("DVDIPAQueue", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    private func loadExistingQueue() {
-        let dir = queueDirectory()
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.fileSizeKey, .creationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
+    private func reloadQueue() async {
+        isBusy = true
+        defer { isBusy = false }
 
-        let loaded: [QueuedIPA] = urls
-            .filter { $0.pathExtension.lowercased() == "ipa" }
-            .compactMap { url in
-                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .creationDateKey])
-                let size = Int64(values?.fileSize ?? 0)
-                let date = values?.creationDate ?? .now
-                return QueuedIPA(
-                    id: url.lastPathComponent,
-                    name: url.lastPathComponent,
-                    sizeBytes: size,
-                    addedAt: date,
-                    localURL: url
-                )
-            }
-            .sorted { $0.addedAt > $1.addedAt }
+        let loaded = await Task.detached(priority: .utility) {
+            let dir = Self.queueDirectory()
+            let urls = (try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.fileSizeKey, .creationDateKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []
+
+            return urls
+                .filter { $0.pathExtension.lowercased() == "ipa" }
+                .compactMap { url -> QueuedIPA? in
+                    let v = try? url.resourceValues(forKeys: [.fileSizeKey, .creationDateKey])
+                    return QueuedIPA(
+                        id: url.lastPathComponent,
+                        name: url.lastPathComponent,
+                        sizeBytes: Int64(v?.fileSize ?? 0),
+                        addedAt: v?.creationDate ?? .distantPast,
+                        localURL: url
+                    )
+                }
+                .sorted { $0.addedAt > $1.addedAt }
+        }.value
 
         items = loaded
-        selectedID = loaded.first?.id
+        if selectedID == nil || !loaded.contains(where: { $0.id == selectedID }) {
+            selectedID = loaded.first?.id
+        }
     }
 
-    private func handleImport(_ result: Result<[URL], Error>) {
+    private func importFiles(_ result: Result<[URL], Error>) async {
         switch result {
-        case .failure(let error):
-            statusMessage = "Import oprit: \(error.localizedDescription)"
-            toastColor = .orange
+        case .failure(let err):
+            statusMessage = "Eroare: \(err.localizedDescription)"
         case .success(let urls):
-            let dir = queueDirectory()
-            var addedCount = 0
+            isBusy = true
+            statusMessage = "Copiez..."
+            defer { isBusy = false }
 
-            for src in urls {
-                let accessed = src.startAccessingSecurityScopedResource()
-                defer { if accessed { src.stopAccessingSecurityScopedResource() } }
+            let copied = await Task.detached(priority: .userInitiated) {
+                let dir = Self.queueDirectory()
+                var count = 0
 
-                guard src.pathExtension.lowercased() == "ipa" else { continue }
+                for src in urls {
+                    let ok = src.startAccessingSecurityScopedResource()
+                    defer { if ok { src.stopAccessingSecurityScopedResource() } }
+                    guard src.pathExtension.lowercased() == "ipa" else { continue }
 
-                let stamp = UUID().uuidString.prefix(6)
-                let base = src.deletingPathExtension().lastPathComponent
-                let destName = "\(base)_\(stamp).ipa"
-                let destURL = dir.appendingPathComponent(destName)
-
-                do {
-                    if FileManager.default.fileExists(atPath: destURL.path) {
-                        try FileManager.default.removeItem(at: destURL)
+                    let base = src.deletingPathExtension().lastPathComponent
+                    let dest = dir.appendingPathComponent("\(base)_\(UUID().uuidString.prefix(6)).ipa")
+                    if (try? FileManager.default.copyItem(at: src, to: dest)) != nil {
+                        count += 1
                     }
-                    try FileManager.default.copyItem(at: src, to: destURL)
-                    addedCount += 1
-                } catch {
-                    continue
                 }
-            }
+                return count
+            }.value
 
-            loadExistingQueue()
-            if addedCount > 0 {
-                statusMessage = "Adăugat \(addedCount) fișier(e) .ipa fără crash."
-                toastColor = .mint
-            } else {
-                statusMessage = "Niciun .ipa valid importat."
-                toastColor = .orange
-            }
+            await reloadQueue()
+            statusMessage = copied > 0 ? "Importat: \(copied)" : "Nimic importat"
         }
     }
 
-    private func triggerInstallCheck() {
-        guard let item = activeItem else { return }
-        if item.sizeBytes <= 0 {
-            statusMessage = "\(item.name) pare gol (0 bytes). Reîncarcă fișierul."
-            toastColor = .red
-            return
+    private func deleteAt(_ offsets: IndexSet) {
+        for idx in offsets {
+            try? FileManager.default.removeItem(at: items[idx].localURL)
         }
-        statusMessage = "\(item.name) e valid (\(item.sizeLabel)). Pe iOS stock, instalarea finală se face prin Share -> signer-ul tău sau OTA."
-        toastColor = .mint
-    }
-
-    private func deleteItem(_ item: QueuedIPA) {
-        try? FileManager.default.removeItem(at: item.localURL)
-        loadExistingQueue()
-        statusMessage = "Șters: \(item.name)"
-        toastColor = .yellow
-    }
-
-    private func clearQueue() {
-        let dir = queueDirectory()
-        try? FileManager.default.removeItem(at: dir)
-        items = []
-        selectedID = nil
-        statusMessage = "Coada a fost curățată."
-        toastColor = .yellow
+        Task { await reloadQueue() }
     }
 }
 
 private struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
-
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
-
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
